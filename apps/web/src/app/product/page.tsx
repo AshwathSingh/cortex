@@ -37,9 +37,9 @@ export default function ProductPage() {
         <p className="mt-2 max-w-2xl">
           Connect GitHub, Slack, or Discord, or upload PDF, Word, and text
           documents. Explore the graph and review flagged items. The assistant
-          currently shows sample responses; project-grounded answers and
-          automatic relationship suggestions are planned. Uploaded files are
-          indexed as text; the originals are not retained.
+          currently shows sample responses; project-grounded answers are planned.
+          Automatic relationship suggestions require a configured connection
+          agent. Uploaded files are indexed as text; the originals are not retained.
         </p>
       </details>
     </MarketingLayout>
