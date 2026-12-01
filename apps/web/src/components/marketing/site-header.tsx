@@ -5,13 +5,15 @@ const primaryLinks = [
   { href: "/principles", label: "Principles" },
 ] as const;
 
+export type MarketingPage = (typeof primaryLinks)[number]["label"];
+
 /**
  * Shared public navigation, with a second row of page links on small screens.
  */
 export function SiteHeader({
   activePage,
 }: {
-  activePage?: "Product" | "Principles";
+  activePage?: MarketingPage;
 }) {
   return (
     <header className="mx-auto max-w-[var(--cortex-content-width)] px-[var(--cortex-page-gutter)] pt-3 sm:pt-4">

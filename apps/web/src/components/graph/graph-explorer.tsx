@@ -19,7 +19,7 @@ export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
   return (
     <main
       aria-labelledby="graph-title"
-      className="flex h-[calc(100dvh-3.5rem)] min-h-[36rem] flex-col overflow-hidden lg:h-dvh lg:min-h-[42rem]"
+      className="flex h-[calc(100dvh-var(--cortex-mobile-header-height))] min-h-[36rem] flex-col overflow-hidden lg:h-dvh lg:min-h-[42rem]"
     >
       <header className="flex flex-col items-start justify-between gap-4 border-b sm:flex-row sm:items-end sm:gap-8 border-[var(--cortex-graph-divider)] px-7 py-5">
         <div>

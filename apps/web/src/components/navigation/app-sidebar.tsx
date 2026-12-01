@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 
 import { CortexMark } from "@/components/brand/cortex-mark";
@@ -127,6 +127,7 @@ function WorkspaceSwitcher({
                 const isCurrent = option.id === workspace.id;
                 return (
                   <Link
+                    data-closes-nav
                     key={option.id}
                     href={option.href}
                     aria-current={isCurrent ? "page" : undefined}
@@ -163,6 +164,7 @@ function WorkspaceSwitcher({
           </div>
           <div className="border-t border-border/25 p-2">
             <Link
+              data-closes-nav
               href={workspace.createHref}
               onClick={() => setIsOpen(false)}
               className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-foreground"
@@ -216,6 +218,7 @@ function SidebarNavigation({
 
         return (
           <Link
+            data-closes-nav
             key={link.href}
             href={link.href}
             aria-current={isActive ? "page" : undefined}
@@ -242,6 +245,23 @@ function SidebarNavigation({
   );
 }
 
+const desktopQuery = "(min-width: 64rem)";
+
+function subscribeDesktop(onChange: () => void) {
+  const media = window.matchMedia?.(desktopQuery);
+  media?.addEventListener("change", onChange);
+  return () => media?.removeEventListener("change", onChange);
+}
+
+function getDesktopSnapshot() {
+  return window.matchMedia?.(desktopQuery).matches ?? true;
+}
+
+// Keep the server and initial hydration render consistent.
+function getServerDesktopSnapshot() {
+  return true;
+}
+
 export function AppSidebar({
   productLabel,
   workspace,
@@ -256,20 +276,15 @@ export function AppSidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const mobileDialog = useRef<HTMLDialogElement>(null);
 
+  const isDesktop = useSyncExternalStore(
+    subscribeDesktop,
+    getDesktopSnapshot,
+    getServerDesktopSnapshot,
+  );
+
   useEffect(() => {
-    if (!mobileOpen) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const desktop = window.matchMedia("(min-width: 64rem)");
-    const closeOnDesktop = () => {
-      if (desktop.matches) mobileDialog.current?.close();
-    };
-    desktop.addEventListener("change", closeOnDesktop);
-    return () => {
-      desktop.removeEventListener("change", closeOnDesktop);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [mobileOpen]);
+    if (isDesktop && mobileDialog.current?.open) mobileDialog.current.close();
+  }, [isDesktop]);
 
   const content = (
     <div className="flex h-full flex-col px-3.5 py-4">
@@ -283,7 +298,6 @@ export function AppSidebar({
         />
 
         <section
-          aria-label="Recent conversations"
           className="mt-4 border-t border-[var(--cortex-sidebar-border)] pt-4"
         >
           <div className="flex min-h-7 items-center justify-between gap-2 px-2.5">
@@ -293,6 +307,7 @@ export function AppSidebar({
             {onNewConversation ? (
               <button
                 type="button"
+                data-closes-nav
                 onClick={onNewConversation}
                 aria-label="Start new conversation"
                 title="New conversation"
@@ -310,6 +325,7 @@ export function AppSidebar({
                   <button
                     key={conversation.id}
                     type="button"
+                    data-closes-nav
                     onClick={conversation.onSelect}
                     aria-current={conversation.isActive ? "page" : undefined}
                     className="min-h-8 w-full truncate rounded-[var(--cortex-sidebar-item-radius)] px-2.5 py-1.5 text-left text-sm leading-5 text-[var(--cortex-sidebar-text)] transition-colors hover:bg-[var(--cortex-sidebar-hover)] hover:text-foreground aria-[current=page]:bg-[var(--cortex-sidebar-hover)] aria-[current=page]:font-medium aria-[current=page]:text-foreground"
@@ -347,6 +363,7 @@ export function AppSidebar({
         ) : null}
 
         <Link
+          data-closes-nav
           href={account.href}
           aria-label={`Account: ${account.label}`}
           className="group/account mt-1 flex min-h-12 items-center gap-2.5 rounded-[var(--cortex-sidebar-item-radius)] px-2 transition-colors duration-150 hover:bg-[var(--cortex-sidebar-hover)] active:bg-[var(--cortex-sidebar-hover)]"
@@ -370,7 +387,7 @@ export function AppSidebar({
 
   return (
     <>
-      <header className="sticky top-0 z-20 flex h-14 min-w-0 items-center gap-3 border-b border-[var(--cortex-sidebar-border)] bg-background/95 px-4 backdrop-blur-md lg:hidden">
+      <header className="sticky top-0 z-20 flex h-[var(--cortex-mobile-header-height)] min-w-0 items-center gap-3 border-b border-[var(--cortex-sidebar-border)] bg-background/95 px-4 backdrop-blur-md lg:hidden">
         <button
           type="button"
           aria-label="Open workspace navigation"
@@ -397,11 +414,12 @@ export function AppSidebar({
         <span className="truncate text-sm font-medium">{workspace.label}</span>
       </header>
       <aside className="sticky top-0 z-20 hidden h-dvh border-r border-[var(--cortex-sidebar-border)] bg-[var(--cortex-sidebar-background)] backdrop-blur-md lg:block">
-        {content}
+        {isDesktop ? content : null}
       </aside>
       <dialog
         ref={mobileDialog}
         id="mobile-workspace-navigation"
+        data-workspace-navigation
         aria-label="Workspace navigation"
         onClose={() => setMobileOpen(false)}
         onKeyDown={(event) => {
@@ -423,16 +441,14 @@ export function AppSidebar({
           const target = event.target as HTMLElement;
           if (
             target === event.currentTarget ||
-            target.closest(
-              "a, nav button, [aria-label='Start new conversation']",
-            )
+            target.closest("[data-closes-nav]")
           )
             mobileDialog.current?.close();
         }}
         className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[calc(100%_-_2rem)] max-w-xs border-0 border-r border-border/30 bg-background p-0 text-foreground shadow-xl backdrop:bg-black/60"
       >
         <div className="flex h-full flex-col">
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-border/25 pl-6 pr-3">
+          <div className="flex h-[var(--cortex-mobile-header-height)] shrink-0 items-center justify-between border-b border-border/25 pl-6 pr-3">
             <p className="text-sm font-medium">Navigation</p>
             <button
               type="button"
@@ -453,7 +469,7 @@ export function AppSidebar({
               </svg>
             </button>
           </div>
-          <div className="min-h-0 flex-1">{mobileOpen ? content : null}</div>
+          <div className="min-h-0 flex-1">{!isDesktop && mobileOpen ? content : null}</div>
         </div>
       </dialog>
     </>

@@ -1,14 +1,14 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
-import { SiteHeader } from "@/components/marketing/site-header";
+import { SiteHeader, type MarketingPage } from "@/components/marketing/site-header";
 import { buttonClassName } from "@/components/ui/button";
 
 export function MarketingLayout({
   activePage,
   children,
 }: {
-  activePage: "Product" | "Principles";
+  activePage: MarketingPage;
   children: ReactNode;
 }) {
   return (

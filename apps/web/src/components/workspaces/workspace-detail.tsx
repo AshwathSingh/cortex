@@ -212,7 +212,7 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
   const conversationTitle = activeConversation?.title ?? "Graph-Aware Assistant";
 
   return (
-    <main className="flex h-[calc(100dvh-3.5rem)] min-h-[30rem] flex-col overflow-hidden lg:h-dvh">
+    <main className="flex h-[calc(100dvh-var(--cortex-mobile-header-height))] min-h-[30rem] flex-col overflow-hidden lg:h-dvh">
       {hasMessages ? (
         <header className="flex h-[4.25rem] shrink-0 items-center justify-between gap-6 border-b border-border/20 px-[var(--cortex-page-gutter)]">
           <div className="flex min-w-0 items-center gap-3">
