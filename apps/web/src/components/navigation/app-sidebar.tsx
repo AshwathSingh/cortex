@@ -1,13 +1,10 @@
 import type { ComponentType } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
 import { CortexMark } from "@/components/brand/cortex-mark";
 
-import {
-  ChevronLeftIcon,
-  ComposeIcon,
-} from "./sidebar-icons";
+import { ChevronLeftIcon, ComposeIcon } from "./sidebar-icons";
 
 export type SidebarIcon = ComponentType<{ className?: string }>;
 
@@ -53,6 +50,7 @@ function WorkspaceSwitcher({
   workspace,
 }: Pick<AppSidebarProps, "productLabel" | "workspace">) {
   const [isOpen, setIsOpen] = useState(false);
+  const menuId = useId();
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -86,7 +84,7 @@ function WorkspaceSwitcher({
         ref={triggerRef}
         type="button"
         aria-expanded={isOpen}
-        aria-controls="workspace-switcher-menu"
+        aria-controls={menuId}
         aria-label={`Switch workspace. Current workspace: ${workspace.label}`}
         onClick={() => setIsOpen((open) => !open)}
         className="group/context flex min-h-13 w-full items-center gap-2.5 rounded-[var(--cortex-sidebar-item-radius)] px-2 text-left transition-colors duration-150 hover:bg-[var(--cortex-sidebar-hover)] active:bg-[var(--cortex-sidebar-hover)]"
@@ -111,12 +109,14 @@ function WorkspaceSwitcher({
 
       {isOpen ? (
         <nav
-          id="workspace-switcher-menu"
+          id={menuId}
           aria-label="Workspaces"
-          className="absolute left-[calc(100%+0.75rem)] top-0 z-50 w-72 overflow-hidden rounded-xl border border-border/40 bg-surface-raised shadow-[0_22px_70px_rgb(0_0_0/42%)]"
+          className="absolute left-0 top-[calc(100%+0.5rem)] z-50 w-full lg:left-[calc(100%+0.75rem)] lg:top-0 lg:w-72 overflow-hidden rounded-xl border border-border/40 bg-surface-raised shadow-[0_22px_70px_rgb(0_0_0/42%)]"
         >
           <div className="border-b border-border/25 px-4 py-3">
-            <p className="text-[0.8125rem] font-semibold text-foreground">Switch workspace</p>
+            <p className="text-[0.8125rem] font-semibold text-foreground">
+              Switch workspace
+            </p>
             <p className="mt-0.5 text-xs text-subtle">
               Choose a project context.
             </p>
@@ -156,7 +156,9 @@ function WorkspaceSwitcher({
                 );
               })
             ) : (
-              <p className="px-3 py-4 text-xs text-subtle">Loading workspaces…</p>
+              <p className="px-3 py-4 text-xs text-subtle">
+                Loading workspaces…
+              </p>
             )}
           </div>
           <div className="border-t border-border/25 p-2">
@@ -165,7 +167,9 @@ function WorkspaceSwitcher({
               onClick={() => setIsOpen(false)}
               className="flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium text-muted transition-colors hover:bg-surface hover:text-foreground"
             >
-              <span aria-hidden="true" className="text-lg leading-none">+</span>
+              <span aria-hidden="true" className="text-lg leading-none">
+                +
+              </span>
               New workspace
             </Link>
           </div>
@@ -187,10 +191,12 @@ function accountInitials(label: string) {
     .split(/[\s._-]+/)
     .filter(Boolean);
 
-  return parts
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase())
-    .join("") || "A";
+  return (
+    parts
+      .slice(0, 2)
+      .map((part) => part[0]?.toUpperCase())
+      .join("") || "A"
+  );
 }
 
 function SidebarNavigation({
@@ -247,105 +253,209 @@ export function AppSidebar({
   recentConversations = [],
   onNewConversation,
 }: AppSidebarProps) {
-  return (
-    <aside className="sticky top-0 z-20 h-screen border-r border-[var(--cortex-sidebar-border)] bg-[var(--cortex-sidebar-background)] backdrop-blur-md">
-      <div className="flex h-full flex-col px-3.5 py-4">
-        <WorkspaceSwitcher productLabel={productLabel} workspace={workspace} />
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileDialog = useRef<HTMLDialogElement>(null);
 
-        <div className="mt-4 flex-1 overflow-y-auto">
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const desktop = window.matchMedia("(min-width: 64rem)");
+    const closeOnDesktop = () => {
+      if (desktop.matches) mobileDialog.current?.close();
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => {
+      desktop.removeEventListener("change", closeOnDesktop);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileOpen]);
+
+  const content = (
+    <div className="flex h-full flex-col px-3.5 py-4">
+      <WorkspaceSwitcher productLabel={productLabel} workspace={workspace} />
+
+      <div className="mt-4 flex-1 overflow-y-auto">
+        <SidebarNavigation
+          label="Workspace navigation"
+          links={primaryLinks}
+          activePath={activePath}
+        />
+
+        <section
+          aria-label="Recent conversations"
+          className="mt-4 border-t border-[var(--cortex-sidebar-border)] pt-4"
+        >
+          <div className="flex min-h-7 items-center justify-between gap-2 px-2.5">
+            <h2 className="text-xs font-semibold leading-4 tracking-[0.025em] text-subtle">
+              Recents
+            </h2>
+            {onNewConversation ? (
+              <button
+                type="button"
+                onClick={onNewConversation}
+                aria-label="Start new conversation"
+                title="New conversation"
+                className="group/new-conversation grid size-7 shrink-0 place-items-center rounded-md text-[var(--cortex-sidebar-icon)] transition-colors hover:bg-[var(--cortex-sidebar-hover)] hover:text-[var(--cortex-sidebar-accent)]"
+              >
+                <ComposeIcon className="size-3.5 translate-y-px" />
+              </button>
+            ) : null}
+          </div>
+
+          {recentConversations.length > 0 ? (
+            <nav aria-label="Recent conversations" className="mt-2 space-y-0.5">
+              {recentConversations.slice(0, 5).map((conversation) => {
+                return (
+                  <button
+                    key={conversation.id}
+                    type="button"
+                    onClick={conversation.onSelect}
+                    aria-current={conversation.isActive ? "page" : undefined}
+                    className="min-h-8 w-full truncate rounded-[var(--cortex-sidebar-item-radius)] px-2.5 py-1.5 text-left text-sm leading-5 text-[var(--cortex-sidebar-text)] transition-colors hover:bg-[var(--cortex-sidebar-hover)] hover:text-foreground aria-[current=page]:bg-[var(--cortex-sidebar-hover)] aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+                  >
+                    {conversation.label}
+                  </button>
+                );
+              })}
+            </nav>
+          ) : (
+            <p className="px-2.5 pt-2 text-xs leading-[1.5] text-muted">
+              Your conversations will appear here for this session.
+            </p>
+          )}
+        </section>
+      </div>
+
+      <div className="border-t border-[var(--cortex-sidebar-border)] pt-2.5">
+        {secondaryLinks.length > 0 ? (
           <SidebarNavigation
-            label="Workspace navigation"
-            links={primaryLinks}
+            label="Workspace settings"
+            links={secondaryLinks}
             activePath={activePath}
           />
+        ) : null}
 
-          <section
-            aria-labelledby="recent-conversations-heading"
-            className="mt-4 border-t border-[var(--cortex-sidebar-border)] pt-4"
-          >
-            <div className="flex min-h-7 items-center justify-between gap-2 px-2.5">
-              <h2
-                id="recent-conversations-heading"
-                className="text-xs font-semibold leading-4 tracking-[0.025em] text-subtle"
-              >
-                Recents
-              </h2>
-              {onNewConversation ? (
-                <button
-                  type="button"
-                  onClick={onNewConversation}
-                  aria-label="Start new conversation"
-                  title="New conversation"
-                  className="group/new-conversation grid size-7 shrink-0 place-items-center rounded-md text-[var(--cortex-sidebar-icon)] transition-colors hover:bg-[var(--cortex-sidebar-hover)] hover:text-[var(--cortex-sidebar-accent)]"
-                >
-                  <ComposeIcon className="size-3.5 translate-y-px" />
-                </button>
-              ) : null}
-            </div>
-
-            {recentConversations.length > 0 ? (
-              <nav aria-label="Recent conversations" className="mt-2 space-y-0.5">
-                {recentConversations.slice(0, 5).map((conversation) => {
-                  return (
-                    <button
-                      key={conversation.id}
-                      type="button"
-                      onClick={conversation.onSelect}
-                      aria-current={conversation.isActive ? "page" : undefined}
-                      className="min-h-8 w-full truncate rounded-[var(--cortex-sidebar-item-radius)] px-2.5 py-1.5 text-left text-sm leading-5 text-[var(--cortex-sidebar-text)] transition-colors hover:bg-[var(--cortex-sidebar-hover)] hover:text-foreground aria-[current=page]:bg-[var(--cortex-sidebar-hover)] aria-[current=page]:font-medium aria-[current=page]:text-foreground"
-                    >
-                      {conversation.label}
-                    </button>
-                  );
-                })}
-              </nav>
-            ) : (
-              <p className="px-2.5 pt-2 text-xs leading-[1.5] text-muted">
-                Your conversations will appear here for this session.
-              </p>
-            )}
-          </section>
-        </div>
-
-        <div className="border-t border-[var(--cortex-sidebar-border)] pt-2.5">
-          {secondaryLinks.length > 0 ? (
+        {utilityLinks.length > 0 ? (
+          <div className={secondaryLinks.length > 0 ? "mt-1" : undefined}>
             <SidebarNavigation
-              label="Workspace settings"
-              links={secondaryLinks}
+              label="Application preferences"
+              links={utilityLinks}
               activePath={activePath}
             />
-          ) : null}
+          </div>
+        ) : null}
 
-          {utilityLinks.length > 0 ? (
-            <div className={secondaryLinks.length > 0 ? "mt-1" : undefined}>
-              <SidebarNavigation
-                label="Application preferences"
-                links={utilityLinks}
-                activePath={activePath}
-              />
-            </div>
-          ) : null}
-
-          <Link
-            href={account.href}
-            aria-label={`Account: ${account.label}`}
-            className="group/account mt-1 flex min-h-12 items-center gap-2.5 rounded-[var(--cortex-sidebar-item-radius)] px-2 transition-colors duration-150 hover:bg-[var(--cortex-sidebar-hover)] active:bg-[var(--cortex-sidebar-hover)]"
-          >
-            <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[var(--cortex-sidebar-border)] bg-surface/70 font-mono text-xs font-semibold text-foreground">
-              {accountInitials(account.label)}
+        <Link
+          href={account.href}
+          aria-label={`Account: ${account.label}`}
+          className="group/account mt-1 flex min-h-12 items-center gap-2.5 rounded-[var(--cortex-sidebar-item-radius)] px-2 transition-colors duration-150 hover:bg-[var(--cortex-sidebar-hover)] active:bg-[var(--cortex-sidebar-hover)]"
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[var(--cortex-sidebar-border)] bg-surface/70 font-mono text-xs font-semibold text-foreground">
+            {accountInitials(account.label)}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-semibold text-foreground">
+              {account.label}
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-foreground">
-                {account.label}
-              </span>
-              <span className="mt-0.5 block truncate text-xs text-subtle">
-                {account.detail}
-              </span>
+            <span className="mt-0.5 block truncate text-xs text-subtle">
+              {account.detail}
             </span>
-            <ChevronLeftIcon className="size-3.5 shrink-0 rotate-180 text-subtle opacity-0 transition-[opacity,transform] duration-150 group-hover/account:translate-x-0.5 group-hover/account:opacity-100" />
-          </Link>
-        </div>
+          </span>
+          <ChevronLeftIcon className="size-3.5 shrink-0 rotate-180 text-subtle opacity-0 transition-[opacity,transform] duration-150 group-hover/account:translate-x-0.5 group-hover/account:opacity-100" />
+        </Link>
       </div>
-    </aside>
+    </div>
+  );
+
+  return (
+    <>
+      <header className="sticky top-0 z-20 flex h-14 min-w-0 items-center gap-3 border-b border-[var(--cortex-sidebar-border)] bg-background/95 px-4 backdrop-blur-md lg:hidden">
+        <button
+          type="button"
+          aria-label="Open workspace navigation"
+          aria-controls="mobile-workspace-navigation"
+          aria-expanded={mobileOpen}
+          onClick={() => {
+            mobileDialog.current?.showModal();
+            setMobileOpen(true);
+          }}
+          className="grid size-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-surface hover:text-foreground"
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            className="size-5"
+          >
+            <path d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+        <span className="truncate text-sm font-medium">{workspace.label}</span>
+      </header>
+      <aside className="sticky top-0 z-20 hidden h-dvh border-r border-[var(--cortex-sidebar-border)] bg-[var(--cortex-sidebar-background)] backdrop-blur-md lg:block">
+        {content}
+      </aside>
+      <dialog
+        ref={mobileDialog}
+        id="mobile-workspace-navigation"
+        aria-label="Workspace navigation"
+        onClose={() => setMobileOpen(false)}
+        onKeyDown={(event) => {
+          if (event.key !== "Tab") return;
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]",
+          )).filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0);
+          const first = controls[0];
+          const last = controls[controls.length - 1];
+          if (event.shiftKey && document.activeElement === first) {
+            event.preventDefault();
+            last?.focus();
+          } else if (!event.shiftKey && document.activeElement === last) {
+            event.preventDefault();
+            first?.focus();
+          }
+        }}
+        onClick={(event) => {
+          const target = event.target as HTMLElement;
+          if (
+            target === event.currentTarget ||
+            target.closest(
+              "a, nav button, [aria-label='Start new conversation']",
+            )
+          )
+            mobileDialog.current?.close();
+        }}
+        className="fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[calc(100%_-_2rem)] max-w-xs border-0 border-r border-border/30 bg-background p-0 text-foreground shadow-xl backdrop:bg-black/60"
+      >
+        <div className="flex h-full flex-col">
+          <div className="flex h-14 shrink-0 items-center justify-between border-b border-border/25 pl-6 pr-3">
+            <p className="text-sm font-medium">Navigation</p>
+            <button
+              type="button"
+              aria-label="Close workspace navigation"
+              onClick={() => mobileDialog.current?.close()}
+              className="grid size-11 place-items-center rounded-lg text-muted hover:bg-surface hover:text-foreground"
+            >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                className="size-5"
+              >
+                <path d="m6 6 12 12M18 6 6 18" />
+              </svg>
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">{mobileOpen ? content : null}</div>
+        </div>
+      </dialog>
+    </>
   );
 }

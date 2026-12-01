@@ -384,7 +384,7 @@ export function GraphView({
             <form
               role="search"
               onSubmit={submitSearch}
-              className="relative min-w-[18rem] flex-1 basis-[24rem] sm:max-w-[30rem]"
+              className="relative min-w-0 flex-1 basis-[24rem] sm:max-w-[30rem]"
             >
               <label htmlFor="graph-search" className="sr-only">
                 Search artifacts
@@ -676,7 +676,7 @@ export function GraphView({
           ) : null}
         </div>
         {selection ? (
-          <div className="w-[22rem] max-w-[40vw] shrink-0 overflow-y-auto border-l border-[var(--cortex-graph-divider)] p-4">
+          <div className="absolute inset-x-0 bottom-0 z-10 max-h-[60%] overflow-y-auto border-t border-[var(--cortex-graph-divider)] bg-background p-4 md:static md:max-h-none md:w-[22rem] md:max-w-[40vw] md:shrink-0 md:border-l md:border-t-0">
             <GraphInspector
               selection={selection}
               state={inspectorState}
