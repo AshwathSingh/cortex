@@ -271,3 +271,60 @@ The latter compares traversal against `expand_graph=False` keyword retrieval and
 checks that a two-hop source supplies an otherwise unavailable answer. They use reserved test graph workspaces.
 The chat's **Stop waiting** control cancels the browser request; it does not
 promise immediate cancellation of server-side inference.
+
+
+### Compare graph retrieval with keyword search
+
+From `backend/`, run a human-labelled corpus against the current graph:
+
+```sh
+python -m scripts.evaluate_assistant corpus.json --env-file /path/to/.env --output report.json
+```
+
+The command is read-only and does not call a model by default. Add `--ollama` to
+compare cited answers using the configured local model. Reports contain questions,
+node IDs, and (with inference enabled) answers; keep workspace reports private.
+Example corpus (replace the workspace UUID and node IDs):
+
+```json
+{"cases": [{
+  "id": "linked-decision",
+  "workspace_id": "00000000-0000-4000-8000-000000000001",
+  "question": "Why did delivery handling change?",
+  "relevant_node_keys": ["Issue:1", "PullRequest:2", "DocumentSection:upload/example/0"],
+  "distractor_node_keys": ["Issue:3"],
+  "expected_paths": {"DocumentSection:upload/example/0": [
+    ["PullRequest:2", "Issue:1", "IMPLEMENTS"],
+    ["PullRequest:2", "DocumentSection:upload/example/0", "DECIDED_IN"]
+  ]},
+  "expected_answer_terms": ["retry", "outage"]
+}]}
+```
+
+Use complete human relevance labels before interpreting precision. Reports include
+recall, precision, annotated distractors, exact expected paths, path continuity,
+unknown-question empty results, and latency. Optional answer metrics measure cited
+sources and expected terms, not factual correctness. Workspace readiness counts
+active traversable links separately from author/channel hubs: zero usable links
+means traversal cannot add connected evidence. Single-run timings are diagnostic;
+repeat runs on a fixed snapshot for meaningful performance comparisons.
+
+The five-case controlled corpus covers a linked decision, implementation, chat
+thread, unrelated document, and unknown topic. To save its report while testing:
+
+```sh
+CORTEX_EVALUATION_REPORT=/tmp/controlled-report.json pytest -q tests/test_assistant_graph_benefits.py
+```
+
+Extend with paraphrases, misleading keywords, high-degree nodes, reversed paths,
+rejected/stale links, cross-workspace records, and questions requiring abstention.
+Keep a held-out set and review generated claims against passages independently.
+
+### Document text coverage
+
+PDF extraction repairs common word-per-line fragmentation and Latin ligatures.
+Plain heading detection requires an isolated heading with substantive following
+text. The 500-section ceiling now rejects an oversized document with HTTP 422
+before graph writes instead of silently discarding its tail. Existing uploads
+must be reuploaded from the original file to benefit; raw upload bytes are not
+retained. Scanned PDFs still require OCR outside this pipeline.

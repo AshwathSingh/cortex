@@ -101,3 +101,63 @@ def test_live_answer_uses_reason_discovered_through_two_graph_hops(linked_decisi
     assert 'outage' in answer.answer.casefold(), answer.answer
     assert any(citation.node_key == DECISION for citation in answer.citations)
     assert 'storage costs' not in answer.answer.casefold()
+
+
+@pytest.mark.integration
+def test_curated_corpus_compares_decisions_prs_threads_distractors_and_unknowns(linked_decision):
+    from app.services.assistant_evaluation import EvaluationCase, EvaluationCorpus, evaluate
+    with linked_decision.session() as session:
+        session.run('''
+            CREATE (root:Message {workspace_id: $ws, id: 'slack/eval/root',
+                title: 'Beacon', body: 'The recovery approach is discussed in this thread.'})
+            CREATE (reply:Message {workspace_id: $ws, id: 'slack/eval/reply',
+                body: 'Use a per-channel cursor to resume after an interruption.'})
+            CREATE (reply)-[:REPLY_TO]->(root)
+        ''', ws=TEST_WORKSPACE_ID).consume()
+    def labelled(id, question, relevant, **kwargs):
+        return EvaluationCase(id=id, workspace_id=uuid.UUID(TEST_WORKSPACE_ID),
+                              question=question, relevant_node_keys=relevant, **kwargs)
+    distractor = 'DocumentSection:upload/graph-benefit/unrelated'
+    corpus = EvaluationCorpus(cases=[
+        labelled('decision', QUESTION, [SEED, IMPLEMENTATION, DECISION],
+                 distractor_node_keys=[distractor], expected_paths={DECISION: [
+                     (IMPLEMENTATION, SEED, 'IMPLEMENTS'),
+                     (IMPLEMENTATION, DECISION, 'DECIDED_IN')]}),
+        labelled('implementation', 'How does the Delivery worker work?', [SEED, IMPLEMENTATION, DECISION],
+                 distractor_node_keys=[distractor]),
+        labelled('thread', 'How does Beacon work?', ['Message:slack/eval/root', 'Message:slack/eval/reply'],
+                 expected_paths={'Message:slack/eval/reply': [
+                     ('Message:slack/eval/reply', 'Message:slack/eval/root', 'REPLY_TO')]}),
+        labelled('separate', 'Why was the dashboard removed?', [distractor],
+                 distractor_node_keys=[DECISION]),
+        labelled('unknown', 'Explain unobtainium', []),
+    ])
+    result = evaluate(corpus, lambda expand: Neo4jEvidenceRetriever(
+        lambda: linked_decision, expand_graph=expand))
+    report_path = os.environ.get('CORTEX_EVALUATION_REPORT')
+    if report_path:
+        import json
+        from pathlib import Path
+        Path(report_path).write_text(json.dumps(result, indent=2, sort_keys=True) + '\n')
+    assert result['case_count'] == 5
+    assert result['aggregate']['graph']['evidence_recall'] == 1
+    assert result['aggregate']['keyword']['evidence_recall'] < 1
+    assert result['aggregate']['graph']['distractor_rate'] == 0
+    assert result['aggregate']['graph']['expected_path_accuracy'] == 1
+    unknown = next(case for case in result['cases'] if case['id'] == 'unknown')
+    assert unknown['runs']['graph']['unknown_question_abstained'] is True
+
+
+@pytest.mark.integration
+def test_readiness_counts_only_active_content_bridges(linked_decision):
+    from app.services.assistant_evaluation import inspect_workspace_readiness
+    with linked_decision.session() as session:
+        session.run('''MATCH (issue:Issue {workspace_id: $ws, id: 38001})
+            CREATE (author:Author {workspace_id: $ws, id: 38004})
+            CREATE (author)-[:AUTHORED]->(issue)
+            CREATE (issue)-[:AGENT_RELATIONSHIP {status: 'rejected'}]->(author)
+        ''', ws=TEST_WORKSPACE_ID).consume()
+    result = inspect_workspace_readiness(linked_decision, [uuid.UUID(TEST_WORKSPACE_ID)])
+    assert result[0]['active_traversable_edges'] == 2
+    assert result[0]['edges_by_type'] == {
+        'AGENT_RELATIONSHIP': 2, 'AUTHORED': 1, 'MANUAL_RELATIONSHIP': 1}
