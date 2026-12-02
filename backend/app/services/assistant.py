@@ -27,6 +27,7 @@ class AssistantCitation:
     label: str
     description: str
     node_key: str | None = None
+    path: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ from app.config import Settings, settings
 from app.services.assistant import AssistantMessage, AssistantProviderError, PlaceholderAssistantProvider
 from app.services.assistant_evidence import AssistantEvidence
 from app.services.ollama_assistant import (
-    MAX_CONTEXT_CHARS, MAX_HISTORY_CHARS, NO_EVIDENCE, NO_READABLE_EVIDENCE, UNSUPPORTED_EVIDENCE, OllamaAssistantProvider, bounded_evidence, bounded_history, quote_options,
+    MAX_CONTEXT_CHARS, MAX_HISTORY_CHARS, NO_EVIDENCE, NO_READABLE_EVIDENCE, UNSUPPORTED_EVIDENCE, OllamaAssistantProvider, bounded_evidence, bounded_history, quote_options, model_context, model_path,
 )
 
 WORKSPACE = uuid.UUID('ccccccc0-0000-4000-8000-00000000c0de')
@@ -146,7 +146,7 @@ def test_history_and_evidence_are_bounded():
     assert sum(len(item['content']) for item in history) <= MAX_HISTORY_CHARS
     items = tuple(AssistantEvidence(f'E{i}', f'Issue:{i}', 'Title', 'x' * 5000) for i in range(1, 5))
     context = bounded_evidence(items)
-    assert len(json.dumps([item.context() for item in context], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
+    assert len(json.dumps([model_context(item) for item in context], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
     assert len(context) == len(items)
     assert all(item.content for item in context)
 
@@ -176,7 +176,7 @@ def test_context_budget_keeps_later_sources_and_handles_json_escaping():
     result = bounded_evidence(items)
     assert [item.citation_id for item in result] == ['E1', 'E2', 'E3', 'E4']
     assert all(item.content for item in result)
-    assert len(json.dumps([item.context() for item in result], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
+    assert len(json.dumps([model_context(item) for item in result], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
 
 
 def test_invented_supporting_quote_is_rejected():
@@ -282,3 +282,42 @@ def test_how_question_includes_operational_context_beyond_an_introductory_quote(
     run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{'citation_id': 'E1', 'quote': intro}])),
         retriever=Retriever((evidence,)), question='How is Jev used?', synthesis=draft)
     assert detail in drafts[0]['source_quotations'][0]['quotations']
+
+
+def test_expanded_source_path_reaches_synthesis_check_and_citation_without_becoming_a_quote():
+    path = ({'source': 'PullRequest:7', 'target': 'Issue:42', 'type': 'IMPLEMENTS', 'origin': 'agent', 'evidence': 'Suggested association'},)
+    evidence = AssistantEvidence('E1', 'Issue:42', 'OAuth decision', 'Use PKCE for browser login.', path=path)
+    requests = []
+    def draft(request):
+        requests.append(json.loads(json.loads(request.content)['messages'][-1]['content']))
+        return httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'Use PKCE for browser login.', 'citation_ids': ['E1']}]})}})
+    def check(request):
+        requests.append(json.loads(json.loads(request.content)['messages'][-1]['content']))
+        return httpx.Response(200, json={'done': True, 'message': {'content': '{"supported": true}'}})
+    result = run(lambda request: httpx.Response(200, json=model_response()), retriever=Retriever((evidence,)), synthesis=draft, check=check)
+    assert all(payload['source_quotations'][0]['graph_path'] == model_path(evidence) for payload in requests)
+    assert result.citations[0].path == path
+    assert quote_options(evidence, 'PKCE') == ['Use PKCE for browser login.']
+
+
+def test_context_budget_preserves_eight_sources_including_linked_evidence():
+    path = ({'source': 'Issue:1', 'target': 'DocumentSection:2', 'type': 'EXPLAINS', 'origin': 'manual', 'evidence': ''},)
+    items = tuple(AssistantEvidence(f'E{i}', f'Issue:{i}', 'Title', 'x' * 4000, path=path if i > 4 else ()) for i in range(1, 9))
+    result = bounded_evidence(items)
+    assert len(result) == 8
+    assert all(item.content for item in result)
+    assert result[-1].path == path
+    assert len(json.dumps([model_context(item) for item in result], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
+
+
+def test_long_artifact_ids_do_not_displace_linked_source_text_from_model_budget():
+    edge = {'source': 'DocumentSection:' + 'a' * 970, 'target': 'DocumentSection:' + 'b' * 970,
+            'source_title': 'A' * 120, 'target_title': 'B' * 120, 'type': 'DECIDED_IN',
+            'origin': 'agent', 'confidence': '0.95', 'evidence': 'Evidence. ' * 16}
+    items = tuple(AssistantEvidence(f'E{i}', f'Issue:{i}', 'Title', 'Useful source text. ' * 200, path=(edge, edge)) for i in range(1, 9))
+    result = bounded_evidence(items)
+    assert len(result) == 8
+    assert all(len(item.content) >= 200 for item in result)
+    assert all(item.path == (edge, edge) for item in result)
+    assert len(json.dumps([model_context(item) for item in result], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
+    assert edge['source'] not in json.dumps([model_context(item) for item in result])

@@ -263,3 +263,10 @@ def test_provider_artifact_target_reaches_the_citation_contract(api_db):
     response = client.post(URL, json={"question": "What was decided?"})
     assert response.status_code == 200
     assert response.json()["citations"][0]["node_key"] == "Message:slack/C1/123.456"
+
+
+def test_citation_response_preserves_traversal_provenance():
+    from app.api.assistant import AssistantCitationResponse
+    path = [{'source': 'PullRequest:7', 'target': 'Issue:42', 'type': 'IMPLEMENTS', 'origin': 'manual'}]
+    response = AssistantCitationResponse(id='E1', kind='graph', label='Change', description='Source text', node_key='PullRequest:7', path=path)
+    assert response.model_dump()['path'] == path

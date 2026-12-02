@@ -155,7 +155,9 @@ sequenceDiagram
 
 The opt-in local assistant retrieves bounded, workspace-scoped Neo4j evidence and selects quotations from readable source text. It then drafts a concise explanation, validates citation IDs, and runs a separate model grounding check. Rejected explanations fall back to the original quotations. The grounding check reduces unsupported paraphrases but is not a proof of correctness. Sources with missing explanatory text receive an explicit clarification instead of metadata presented as evidence.
 
-Retrieval uses keyword-ranked search for up to four artifacts followed by bounded one-hop relationship metadata. It does not expand neighboring artifact bodies or perform multi-hop investigation, and responses do not include a retrieval-path trace.
+Retrieval starts with up to four keyword-ranked artifacts, then follows active artifact relationships for at most two hops to retrieve connected text (eight sources total). Every hop stays within the workspace; author/channel hubs and document sibling fanout are excluded. Linked citations expose their stored directional path, origin, confidence, and relationship evidence through the API. The model receives compact path context and source quotations, with inferred links distinguished from established facts.
+
+`Neo4jEvidenceRetriever(..., expand_graph=False)` provides a keyword-only comparison. The graph-benefit tests use a linked decision without the query keyword: traversal finds it, disconnecting it removes it, and an opt-in Ollama check answers using its citation. This demonstrates connected-evidence recovery on controlled fixtures, not general answer-quality improvement. Next improvements should measure evidence recall, citation accuracy, irrelevant expansion, and latency on representative workspace questions.
 
 ```mermaid
 sequenceDiagram

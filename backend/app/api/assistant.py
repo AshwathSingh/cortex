@@ -68,6 +68,7 @@ class AssistantCitationResponse(BaseModel):
     kind: Literal["graph", "sources"]
     label: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=500)
+    path: list[dict[str, str]] | None = Field(default=None, max_length=2)
     node_key: str | None = Field(default=None, min_length=1, max_length=1000, pattern=r"^(Author|PullRequest|Issue|Document|DocumentSection|Channel|Message):.+$")
 
 
@@ -136,6 +137,7 @@ async def query_assistant(
                 label=citation.label,
                 description=citation.description,
                 node_key=citation.node_key,
+                path=list(citation.path) if citation.path else None,
             )
             for citation in result.citations
         ],

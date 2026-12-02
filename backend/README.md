@@ -259,7 +259,15 @@ relationship metadata is never treated as a source quotation. Model/graph failur
 produce retryable errors. The placeholder
 remains the default unless `ASSISTANT_PROVIDER=ollama` is set.
 
+Retrieval follows at most two hops over active artifact relationships, with four
+keyword seeds and eight sources total. Each hop is workspace-scoped; author/channel
+hubs and section-to-document-to-sibling fanout are excluded. Citation `path` values
+preserve actual edge direction and distinguish inferred, manual, and structural links.
+Full artifact IDs stay in server-owned citations; prompts use compact path context.
+
 `CORTEX_TEST_OLLAMA=1` enables live model tests in
-`tests/test_assistant_pipeline.py`. They use reserved test graph workspaces.
+`tests/test_assistant_pipeline.py` and `tests/test_assistant_graph_benefits.py`.
+The latter compares traversal against `expand_graph=False` keyword retrieval and
+checks that a two-hop source supplies an otherwise unavailable answer. They use reserved test graph workspaces.
 The chat's **Stop waiting** control cancels the browser request; it does not
 promise immediate cancellation of server-side inference.
