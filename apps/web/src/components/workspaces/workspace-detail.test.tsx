@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -102,7 +103,7 @@ describe("WorkspaceDetail", () => {
     renderWorkspaceDetail();
 
     expect(
-      screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) }),
+      screen.getByRole("heading", { level: 1, name: "Chat" }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Graph-Aware Assistant")).not.toBeInTheDocument();
     expect(screen.getByText(`Workspace · ${WORKSPACE.name}`)).toBeInTheDocument();
@@ -125,32 +126,13 @@ describe("WorkspaceDetail", () => {
     );
   });
 
-  it("uses a different heading when the home view is remounted", async () => {
-    vi.spyOn(Math, "random").mockReturnValue(0);
-
+  it("keeps a stable header when the home view is remounted", () => {
     const firstPage = renderWorkspaceDetail();
-    expect(
-      screen.getByRole("heading", {
-        level: 1,
-        name: /What should we explore in/,
-      }),
-    ).toBeInTheDocument();
-    await vi.waitFor(() =>
-      expect(
-        window.sessionStorage.getItem(`cortex:home-heading:${WORKSPACE.id}`),
-      ).toBe("0"),
-    );
+    expect(screen.getByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
     firstPage.unmount();
-
     renderWorkspaceDetail();
-    await vi.waitFor(() =>
-      expect(
-        screen.getByRole("heading", {
-          level: 1,
-          name: /What would you like to understand about/,
-        }),
-      ).toBeInTheDocument(),
-    );
+    expect(screen.getByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Ask about your workspace" })).toBeInTheDocument();
   });
 
   it("places a suggested question into the composer", async () => {
@@ -219,11 +201,11 @@ describe("WorkspaceDetail", () => {
 
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) }),
+      screen.getByRole("heading", { level: 1, name: "Chat" }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "New conversation" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "New conversation" }),
+    ).toBeDisabled();
     expect(input).toHaveFocus();
   });
 
@@ -257,7 +239,7 @@ describe("WorkspaceDetail", () => {
     expect(
       screen.getByRole("heading", {
         level: 1,
-        name: new RegExp(SECOND_WORKSPACE.name),
+        name: "Chat",
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(`Workspace · ${SECOND_WORKSPACE.name}`)).toBeInTheDocument();
@@ -329,9 +311,9 @@ describe("WorkspaceDetail", () => {
     await user.type(input, "Why Neo4j?");
     await user.click(screen.getByRole("button", { name: /send question/i }));
 
-    expect(screen.getByRole("status")).toHaveTextContent(/tracing the project graph/i);
-    expect(input).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Waiting for Cortex" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(/finding relevant workspace evidence/i);
+    expect(input).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop waiting" })).toBeEnabled();
     expect(fetchMock).toHaveBeenCalledOnce();
 
     resolveRequest?.(
@@ -399,4 +381,99 @@ describe("WorkspaceDetail", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
+});
+
+
+describe("daily chat controls", () => {
+  it("keeps the next draft editable while a response is pending", async () => {
+    let finish: ((response: Response) => void) | undefined;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    const input = screen.getByLabelText(/ask cortex about this workspace/i);
+    await user.type(input, "First question{Enter}");
+    await user.type(input, "Next draft{Enter}");
+    expect(input).toHaveValue("Next draft");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await act(async () => finish?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+    expect(input).toHaveValue("Next draft");
+    expect(screen.getByRole("button", { name: "Send question" })).toBeEnabled();
+  });
+
+  it("stops waiting immediately and rejects a late answer without losing the draft", async () => {
+    let finishOld: ((response: Response) => void) | undefined;
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockImplementationOnce((_url, init: RequestInit) => {
+        signal = init.signal ?? undefined;
+        return new Promise<Response>((resolve) => { finishOld = resolve; });
+      })
+      .mockImplementationOnce(() => jsonResponse(200, ASSISTANT_RESPONSE)));
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    const input = screen.getByLabelText(/ask cortex about this workspace/i);
+    await user.type(input, "First question{Enter}");
+    await user.type(input, "Next question");
+    await user.click(screen.getByRole("button", { name: "Stop waiting" }));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByText("Stopped waiting for this response.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input).toHaveValue("Next question");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    await screen.findByText(/evidence-backed answer/i);
+    await act(async () => finishOld?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const oldTurn = screen.getByRole("article", { name: "Conversation turn 1" });
+    expect(oldTurn).toHaveTextContent("Stopped waiting");
+    expect(oldTurn).not.toHaveTextContent("evidence-backed answer");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("opens a cited artifact directly and labels evidence without a preview badge", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => jsonResponse(200, {
+      answer: "Source excerpts from indexed records: Use PKCE for browser login.",
+      citations: [{ id: "E1", kind: "graph", label: "OAuth decision", description: "Use PKCE for browser login.", node_key: "Document:folder/a:b" }],
+    })));
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "Why PKCE?{Enter}");
+    expect(await screen.findByRole("link", { name: "OAuth decision" })).toHaveAttribute("href", `/workspaces/${WORKSPACE.id}/graph?node=Document%3Afolder%2Fa%3Ab`);
+    expect(screen.queryByText("Preview")).not.toBeInTheDocument();
+    expect(screen.getByText("Supporting evidence")).toBeInTheDocument();
+  });
+});
+
+
+it("preserves an unsent draft when leaving chat to inspect evidence", async () => {
+  function Views() {
+    const [chatOpen, setChatOpen] = useState(true);
+    return <>
+      <button type="button" onClick={() => setChatOpen((open) => !open)}>Switch view</button>
+      {chatOpen ? <WorkspaceDetail workspaceId={WORKSPACE.id} /> : <p>Evidence view</p>}
+    </>;
+  }
+  const user = userEvent.setup();
+  render(
+    <WorkspaceProvider value={{ workspaceId: WORKSPACE.id, workspace: WORKSPACE, user: USER, isLoading: false, error: null }}>
+      <AssistantConversationProvider workspaceId={WORKSPACE.id}><Views /></AssistantConversationProvider>
+    </WorkspaceProvider>,
+  );
+  await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "Keep this question");
+  await user.click(screen.getByRole("button", { name: "Switch view" }));
+  expect(screen.getByText("Evidence view")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Switch view" }));
+  expect(screen.getByLabelText(/ask cortex about this workspace/i)).toHaveValue("Keep this question");
+});
+
+it("does not pull a reader to the bottom when an answer arrives", async () => {
+  let finish: ((response: Response) => void) | undefined;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+  const user = userEvent.setup();
+  renderWorkspaceDetail();
+  await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "Question{Enter}");
+  const history = screen.getByLabelText("Conversation history");
+  Object.defineProperties(history, { scrollHeight: { value: 1200, configurable: true }, clientHeight: { value: 300, configurable: true } });
+  history.scrollTop = 200;
+  await act(async () => finish?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+  expect(history.scrollTop).toBe(200);
 });

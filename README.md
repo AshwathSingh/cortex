@@ -30,9 +30,9 @@ Wikis and issue trackers don't fix this because they aren't a single source of t
 | 🔍 **Explorer UI**           | Visual graph with filtering, search, zoom/pan, and one-click jumps to the original Slack message or PR. |
 
 > **Status:** GitHub ingestion, the Explorer, authentication, workspace roles,
-> and the assistant UI/API contract are built. The assistant currently uses a
-> deterministic placeholder provider; graph retrieval and a hosted model remain
-> planned. Slack, document uploads, and both agents are also planned.
+> and the assistant UI/API contract are built. The assistant supports an opt-in
+> local Ollama provider that selects validated excerpts from workspace-scoped
+> graph evidence. Free-form synthesis and hosted providers remain planned. Slack, document uploads, and both agents are also planned.
 
 ## How it works
 
@@ -153,7 +153,7 @@ sequenceDiagram
 
 ## The Graph-Aware Assistant
 
-The assistant uses **retrieval-augmented generation over your own graph**. It doesn't answer from the LLM's general knowledge. It first retrieves the relevant subgraph and evidence, then prompts the model with that context, and returns the answer with numbered citations back to source artifacts.
+The opt-in local assistant retrieves bounded, workspace-scoped evidence from Neo4j and asks Ollama to select relevant source quotations. The server validates selected IDs and quotations and displays the original excerpts with links to their graph artifacts. It abstains when no relevant evidence is retrieved. This is source-excerpt selection, not free-form synthesis; relevance can still be incomplete.
 
 ```mermaid
 sequenceDiagram
@@ -161,19 +161,19 @@ sequenceDiagram
     participant UI as Web Client
     participant AS as Assistant Service
     participant DB as Knowledge Graph
-    participant LLM as LLM API
+    participant LLM as Local Ollama
 
     U->>UI: "Why did we move away from Firebase?"
     UI->>AS: Query + workspace ID
     AS->>DB: Retrieve relevant nodes, edges, evidence
     DB-->>AS: Subgraph context
     AS->>LLM: Prompt with grounded context
-    LLM-->>AS: Generated answer
-    AS-->>UI: Answer + citations
+    LLM-->>AS: Selected source quotations
+    AS-->>UI: Validated excerpts + citations
     UI-->>U: Answer with clickable sources
 ```
 
-Every claim in an answer can be clicked through to the original message, PR, or document, so you never have to take it on faith.
+Each returned citation opens its graph artifact and source details. Conversation history and drafts survive navigation within the workspace session; they are not persisted across a full page reload.
 
 
 ## Tech stack
@@ -193,7 +193,7 @@ What the repository uses today. Items marked _planned_ are in the design but not
 | Testing | pytest (backend), Vitest and Testing Library (frontend) | Backend unit tests need no Docker or network |
 | Local infrastructure | Docker Compose (Postgres, Neo4j) | Named volumes keep data between restarts |
 | Evidence storage | Object store (_planned_) | Keeps large raw content out of the graph |
-| Agents and assistant | Hosted LLM API with strict Pydantic schemas on its output (_planned_) | Focus effort on graph quality and retrieval |
+| Agents and assistant | Local Ollama excerpt selection with Pydantic validation; hosted synthesis _planned_ | Focus effort on graph quality and retrieval |
 
 ## Getting started
 
@@ -223,7 +223,7 @@ encryption key when no `.env` exists; existing configuration is preserved. Datab
 setup starts PostgreSQL and Neo4j, waits for authenticated connections, and applies
 both schemas. It never resets volumes or seeds user data. Open
 [http://localhost:3000](http://localhost:3000) and create an account or sign in.
-GitHub, Slack, Discord and hosted assistant credentials are optional; add them to
+GitHub, Slack and Discord credentials are optional; add them to
 `.env` when using those integrations. GitHub's OAuth callback is
 `http://localhost:3000/auth/github/callback`.
 
@@ -324,7 +324,7 @@ docs/images/       Architecture diagram
 | Invite and remove members, delete a workspace | In progress |
 | Slack and document ingestion, evidence store | Planned |
 | Connection Agent, Pruning Agent, flagged issues dashboard | Planned |
-| Graph-Aware Assistant UI and secured placeholder API | Done; graph retrieval and hosted model planned |
+| Graph-Aware Assistant UI and secured API | Done; opt-in local Ollama evidence selection; hosted synthesis planned |
 | Jira integration | Stretch |
 
 ## Design principles
