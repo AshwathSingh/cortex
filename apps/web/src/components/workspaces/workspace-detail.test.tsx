@@ -544,9 +544,8 @@ it("jumps to a question and lets the reader return to the latest response", asyn
   const turn = screen.getByRole("article", { name: "Conversation turn 1" });
   const scroll = vi.fn();
   Object.defineProperty(turn, "scrollIntoView", { configurable: true, value: scroll });
-  const picker = screen.getByRole("combobox", { name: "Jump to question" });
-  const option = within(picker).getByRole("option", { name: "1. First question" });
-  await user.selectOptions(picker, option);
+  await user.click(screen.getByRole("button", { name: "Jump to question (1)" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Questions in this conversation" })).getByRole("button", { name: "First question" }));
   expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
   expect(turn).toHaveFocus();
   const history = screen.getByLabelText("Conversation history");
@@ -568,5 +567,5 @@ it("closes evidence when starting a new conversation and restores the welcome", 
   await user.click(screen.getByRole("button", { name: "New conversation" }));
   expect(screen.queryByRole("complementary", { name: "Evidence" })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) })).toBeInTheDocument();
-  expect(screen.queryByRole("combobox", { name: "Jump to question" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Jump to question/ })).not.toBeInTheDocument();
 });

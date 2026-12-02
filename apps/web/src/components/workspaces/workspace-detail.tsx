@@ -10,6 +10,7 @@ import {
 } from "@/lib/assistant-client";
 
 import { AssistantEvidencePanel } from "./assistant-evidence-panel";
+import { AssistantQuestionNavigator } from "./assistant-question-navigator";
 import { AssistantComposer } from "./assistant-composer";
 import {
   type AssistantTurn,
@@ -279,13 +280,7 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
           <h1 id="assistant-session-heading" title={conversationTitle} className="mt-1 truncate text-sm font-medium text-foreground">{conversationTitle}</h1>
         </div>
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          <label>
-            <span className="sr-only">Jump to question</span>
-            <select value="" onChange={(event) => jumpToTurn(event.target.value)} className="min-h-11 max-w-28 sm:min-h-9 rounded-md bg-transparent px-1 text-xs text-muted focus-visible:outline-2 focus-visible:outline-accent-bright sm:max-w-40 [&>option]:bg-background">
-              <option value="" disabled>Questions · {turns.length}</option>
-              {turns.map((turn, index) => <option key={turn.id} value={turn.id}>{index + 1}. {turn.question.slice(0, 70)}</option>)}
-            </select>
-          </label>
+          <AssistantQuestionNavigator key={activeConversation?.id} questions={turns} onSelect={jumpToTurn} />
         <button type="button" onClick={startNewConversation} aria-label="New conversation" title="New conversation" disabled={!hasMessages && !isSubmitting} className="inline-flex min-h-11 min-w-11 shrink-0 sm:min-h-9 items-center gap-1.5 rounded-md px-2 text-xs text-muted hover:bg-surface/40 hover:text-foreground disabled:opacity-40">
           <span aria-hidden="true">+</span> <span className="hidden sm:inline">New conversation</span>
         </button>
