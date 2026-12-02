@@ -709,19 +709,22 @@ describe("source inventory filters", () => {
     renderInventory("VIEWER");
     const inventory = await screen.findByRole("list", { name: "Indexed sources" });
     await user.type(screen.getByRole("searchbox", { name: "Search sources" }), "ARCHITECTURE");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Source provider" }), "upload");
-    await user.selectOptions(screen.getByRole("combobox", { name: "Source status" }), "FAILED");
+    await user.click(screen.getByRole("combobox", { name: "Source provider: All providers" }));
+    await user.click(screen.getByRole("option", { name: "Documents" }));
+    await user.click(screen.getByRole("combobox", { name: "Source status: All statuses" }));
+    await user.click(screen.getByRole("option", { name: "Needs attention" }));
     expect(within(inventory).getAllByRole("listitem")).toHaveLength(1);
     expect(within(inventory).getByText("Architecture decision")).toBeInTheDocument();
     expect(screen.getByText("Showing 1 of 3 sources")).toBeInTheDocument();
-    await user.selectOptions(screen.getByRole("combobox", { name: "Source status" }), "SUCCESS");
+    await user.click(screen.getByRole("combobox", { name: "Source status: Needs attention" }));
+    await user.click(screen.getByRole("option", { name: "Connected" }));
     expect(screen.getByText("No sources match these filters.")).toBeInTheDocument();
     expect(screen.queryByText("No indexed sources yet")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(within(inventory).getAllByRole("listitem")).toHaveLength(3);
     expect(screen.getByRole("searchbox", { name: "Search sources" })).toHaveValue("");
-    expect(screen.getByRole("combobox", { name: "Source provider" })).toHaveValue("all");
-    expect(screen.getByRole("combobox", { name: "Source status" })).toHaveValue("all");
+    expect(screen.getByRole("combobox", { name: "Source provider: All providers" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("combobox", { name: "Source status: All statuses" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /remove architecture/i })).not.toBeInTheDocument();
   });
 

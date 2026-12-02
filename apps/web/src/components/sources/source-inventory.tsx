@@ -15,6 +15,7 @@ import { SourceFailureList } from "@/components/sources/source-failures";
 import { SourceStatus } from "@/components/sources/source-status";
 import { DocumentUpload } from "@/components/uploads/document-upload";
 import { Button, buttonClassName } from "@/components/ui/button";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { PageHeader, PageShell } from "@/components/ui/page-layout";
@@ -411,39 +412,19 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                 className="min-h-11 w-full rounded-md bg-transparent pl-8 pr-2 text-xs text-foreground placeholder:text-subtle hover:bg-surface/35 focus:bg-surface/35 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9"
               />
             </label>
-            <label className="relative">
-              <span className="sr-only">Source provider</span>
-              <select
-                value={provider}
-                onChange={(event) => setProvider(event.target.value as SourceKind | "all")}
-                className="min-h-11 cursor-pointer appearance-none rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs text-muted hover:bg-surface/50 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9 [&>option]:bg-background"
-              >
-                <option value="all">All providers</option>
-                <option value="github">GitHub</option>
-                <option value="upload">Documents</option>
-                <option value="slack">Slack</option>
-                <option value="discord">Discord</option>
-              </select>
-              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-subtle">
-                <path d="m4 6 4 4 4-4" />
-              </svg>
-            </label>
-            <label className="relative">
-              <span className="sr-only">Source status</span>
-              <select
-                value={status}
-                onChange={(event) => setStatus(event.target.value as SourceSyncStatus | "all")}
-                className="min-h-11 cursor-pointer appearance-none rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs text-muted hover:bg-surface/50 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9 [&>option]:bg-background"
-              >
-                <option value="all">All statuses</option>
-                <option value="FAILED">Needs attention</option>
-                <option value="PENDING">Syncing</option>
-                <option value="SUCCESS">Connected</option>
-              </select>
-              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-subtle">
-                <path d="m4 6 4 4 4-4" />
-              </svg>
-            </label>
+            <FilterSelect label="Source provider" value={provider} onChange={setProvider} options={[
+              { value: "all", label: "All providers" },
+              { value: "github", label: "GitHub" },
+              { value: "upload", label: "Documents" },
+              { value: "slack", label: "Slack" },
+              { value: "discord", label: "Discord" },
+            ]} />
+            <FilterSelect label="Source status" value={status} onChange={setStatus} options={[
+              { value: "all", label: "All statuses" },
+              { value: "FAILED", label: "Needs attention" },
+              { value: "PENDING", label: "Syncing" },
+              { value: "SUCCESS", label: "Connected" },
+            ]} />
           </div>
           {hasFilters ? (
             <div className="flex items-center justify-between gap-3 pt-2 text-xs text-muted">
