@@ -103,7 +103,7 @@ describe("WorkspaceDetail", () => {
     renderWorkspaceDetail();
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Chat" }),
+      screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) }),
     ).toBeInTheDocument();
     expect(screen.queryByText("Graph-Aware Assistant")).not.toBeInTheDocument();
     expect(screen.getByText(`Workspace · ${WORKSPACE.name}`)).toBeInTheDocument();
@@ -126,13 +126,32 @@ describe("WorkspaceDetail", () => {
     );
   });
 
-  it("keeps a stable header when the home view is remounted", () => {
+  it("uses a different heading when the home view is remounted", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+
     const firstPage = renderWorkspaceDetail();
-    expect(screen.getByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        level: 1,
+        name: /What should we explore in/,
+      }),
+    ).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(
+        window.sessionStorage.getItem(`cortex:home-heading:${WORKSPACE.id}`),
+      ).toBe("0"),
+    );
     firstPage.unmount();
+
     renderWorkspaceDetail();
-    expect(screen.getByRole("heading", { level: 1, name: "Chat" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Ask about your workspace" })).toBeInTheDocument();
+    await vi.waitFor(() =>
+      expect(
+        screen.getByRole("heading", {
+          level: 1,
+          name: /What would you like to understand about/,
+        }),
+      ).toBeInTheDocument(),
+    );
   });
 
   it("places a suggested question into the composer", async () => {
@@ -201,11 +220,11 @@ describe("WorkspaceDetail", () => {
 
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
     expect(
-      screen.getByRole("heading", { level: 1, name: "Chat" }),
+      screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "New conversation" }),
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "New conversation" }),
+    ).not.toBeInTheDocument();
     expect(input).toHaveFocus();
   });
 
@@ -239,7 +258,7 @@ describe("WorkspaceDetail", () => {
     expect(
       screen.getByRole("heading", {
         level: 1,
-        name: "Chat",
+        name: new RegExp(SECOND_WORKSPACE.name),
       }),
     ).toBeInTheDocument();
     expect(screen.getByText(`Workspace · ${SECOND_WORKSPACE.name}`)).toBeInTheDocument();

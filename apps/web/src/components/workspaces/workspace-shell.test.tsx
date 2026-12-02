@@ -99,7 +99,7 @@ describe("WorkspaceShell", () => {
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "Chat",
+        name: new RegExp(WORKSPACE.name),
       }),
     ).toBeInTheDocument();
     expect(
