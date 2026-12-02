@@ -1,6 +1,6 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppSidebar } from "@/components/navigation/app-sidebar";
 import {
@@ -148,5 +148,80 @@ describe("AppSidebar", () => {
     expect(newConversation).toHaveAttribute("title", "New conversation");
     await user.click(newConversation);
     expect(onNewConversation).toHaveBeenCalledOnce();
+  });
+});
+
+
+describe("mobile workspace navigation", () => {
+  const originalShowModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
+  const originalClose = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
+  let desktop: boolean;
+  let subscribers: Set<() => void>;
+
+  beforeEach(() => {
+    desktop = false;
+    subscribers = new Set();
+    vi.stubGlobal("matchMedia", vi.fn(() => ({
+      get matches() { return desktop; },
+      addEventListener: (_: string, listener: () => void) => subscribers.add(listener),
+      removeEventListener: (_: string, listener: () => void) => subscribers.delete(listener),
+    })));
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    } });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    } });
+  });
+
+  afterEach(() => {
+    for (const [name, descriptor] of [["showModal", originalShowModal], ["close", originalClose]] as const) {
+      if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
+      else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
+    }
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.body.style.overflow = "";
+  });
+
+  it("mounts one sidebar and closes the drawer when resized to desktop", () => {
+    const { container } = render(<AppSidebar {...baseProps} activePath="/workspaces/demo" />);
+    expect(container.querySelectorAll("aside button")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Open workspace navigation" }));
+    expect(screen.getAllByRole("button", { name: /switch workspace/i })).toHaveLength(1);
+    expect(container.querySelectorAll("aside button")).toHaveLength(0);
+    act(() => {
+      desktop = true;
+      subscribers.forEach((listener) => listener());
+    });
+    expect(container.querySelector("dialog")).not.toHaveAttribute("open");
+    expect(container.querySelectorAll("aside button")).toHaveLength(1);
+    act(() => {
+      desktop = false;
+      subscribers.forEach((listener) => listener());
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Open workspace navigation" }));
+    expect(screen.getAllByRole("button", { name: /switch workspace/i })).toHaveLength(1);
+  });
+
+  it("keeps the picker open, dismisses on selection, and preserves other scroll locks", () => {
+    const onSelect = vi.fn();
+    document.body.style.overflow = "auto";
+    render(<AppSidebar {...baseProps} activePath="/workspaces/demo"
+      recentConversations={[{ id: "one", label: "First conversation", isActive: true, onSelect }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open workspace navigation" }));
+    expect(document.body.style.overflow).toBe("auto");
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /switch workspace/i }));
+    expect(dialog).toHaveAttribute("open");
+    expect(within(dialog).getByRole("navigation", { name: "Workspaces" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("region", { name: "Recent conversations" })).toBeNull();
+    expect(within(dialog).getByRole("navigation", { name: "Recent conversations" })).toBeInTheDocument();
+    document.body.style.overflow = "hidden";
+    fireEvent.click(within(dialog).getByRole("button", { name: "First conversation" }));
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(dialog).not.toHaveAttribute("open");
+    expect(document.body.style.overflow).toBe("hidden");
   });
 });

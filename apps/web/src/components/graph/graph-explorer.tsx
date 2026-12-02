@@ -19,9 +19,9 @@ export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
   return (
     <main
       aria-labelledby="graph-title"
-      className="flex h-screen min-h-[42rem] flex-col overflow-hidden"
+      className="flex h-[calc(100dvh-var(--cortex-mobile-header-height))] min-h-[36rem] flex-col overflow-hidden lg:h-dvh lg:min-h-[42rem]"
     >
-      <header className="flex items-end justify-between gap-8 border-b border-[var(--cortex-graph-divider)] px-7 py-5">
+      <header className="flex flex-col items-start justify-between gap-4 border-b sm:flex-row sm:items-end sm:gap-8 border-[var(--cortex-graph-divider)] px-7 py-5">
         <div>
           <p className="text-[0.65rem] font-semibold uppercase tracking-[0.2em] text-subtle">
             Workspace map
@@ -33,7 +33,7 @@ export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
             Graph
           </h1>
         </div>
-        <div className="flex flex-col items-end gap-2 pb-1">
+        <div className="flex flex-col items-start gap-2 pb-1 sm:items-end">
           <p className="text-sm text-muted">
             Explore the people and work connected in this workspace.
           </p>

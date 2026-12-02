@@ -16,7 +16,7 @@ export function DecisionPreview() {
                         Ask Cortex
                     </p>
                     <p className="text-xs font-medium text-subtle">
-                        Architecture
+                        Example answer
                     </p>
                 </header>
 
@@ -42,13 +42,12 @@ export function DecisionPreview() {
                 </div>
 
                 <ul
-                    aria-label="Sources referenced in this answer"
+                    aria-label="Illustrative sources for this example"
                     className="mt-6 flex flex-wrap gap-x-5 gap-y-3 text-sm text-muted"
                 >
                     <li>
-                        <Link
-                            href="/graph?source=maya-chen"
-                            className="flex min-h-9 items-center gap-2 rounded-md transition-colors hover:text-foreground"
+                        <span
+                            className="flex min-h-9 items-center gap-2"
                         >
                             <span
                                 aria-hidden="true"
@@ -57,12 +56,11 @@ export function DecisionPreview() {
                                 MC
                             </span>
                             Maya Chen
-                        </Link>
+                        </span>
                     </li>
                     <li>
-                        <Link
-                            href="/graph?source=architecture-prd"
-                            className="flex min-h-9 items-center gap-2 rounded-md transition-colors hover:text-foreground"
+                        <span
+                            className="flex min-h-9 items-center gap-2"
                         >
                             <svg
                                 aria-hidden="true"
@@ -79,12 +77,11 @@ export function DecisionPreview() {
                                 />
                             </svg>
                             Architecture PRD
-                        </Link>
+                        </span>
                     </li>
                     <li>
-                        <Link
-                            href="/graph?source=pr-42"
-                            className="flex min-h-9 items-center gap-2 rounded-md transition-colors hover:text-foreground"
+                        <span
+                            className="flex min-h-9 items-center gap-2"
                         >
                             <svg
                                 aria-hidden="true"
@@ -104,16 +101,16 @@ export function DecisionPreview() {
                                 />
                             </svg>
                             GitHub PR #42
-                        </Link>
+                        </span>
                     </li>
                 </ul>
 
                 <footer className="mt-7 flex justify-end border-t border-border/40 pt-4">
                     <Link
-                        href="/signup"
+                        href="/product"
                         className="flex min-h-11 items-center gap-2 rounded-md text-sm font-semibold text-foreground transition-colors hover:text-accent-bright"
                     >
-                        View in graph
+                        See how Cortex works
                         <svg
                             aria-hidden="true"
                             viewBox="0 0 16 16"
