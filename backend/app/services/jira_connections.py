@@ -2,6 +2,7 @@
 
 import uuid
 
+from cryptography.fernet import InvalidToken
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -54,3 +55,20 @@ def disconnect_jira_keep_data(session: Session, workspace_id: uuid.UUID) -> bool
     row.encrypted_api_token = None
     row.status = "disconnected"
     return True
+
+
+class JiraNotConnected(Exception):
+    """No usable credential: never connected, disconnected, or encrypted under a
+    key that is no longer configured. Reconnecting is the only fix."""
+
+
+def usable_jira_connection(session: Session, workspace_id: uuid.UUID) -> JiraConnection:
+    """The workspace's connection with a token ready to use, or ``JiraNotConnected``."""
+    try:
+        row = get_jira_connection(session, workspace_id)
+        if row is None or row.status == "disconnected" or not row.encrypted_api_token:
+            raise JiraNotConnected()
+    except InvalidToken:
+        session.rollback()
+        raise JiraNotConnected() from None
+    return row

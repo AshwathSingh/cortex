@@ -6,6 +6,7 @@ import pytest
 
 from app.graph.queries import (
     CHAT_SOURCES_QUERY,
+    JIRA_SOURCES_QUERY,
     SOURCES_QUERY,
     UPLOAD_SOURCES_QUERY,
     fetch_source_summaries,
@@ -23,10 +24,11 @@ class SourceTx:
     look like an uploaded document or a Slack team.
     """
 
-    def __init__(self, records=(), upload_records=(), chat_records=()):
+    def __init__(self, records=(), upload_records=(), chat_records=(), jira_records=()):
         self.records = list(records)
         self.upload_records = list(upload_records)
         self.chat_records = list(chat_records)
+        self.jira_records = list(jira_records)
         self.calls: list[tuple[str, dict]] = []
 
     def run(self, cypher, **params):
@@ -35,12 +37,14 @@ class SourceTx:
             return FakeResult(self.upload_records)
         if cypher is CHAT_SOURCES_QUERY:
             return FakeResult(self.chat_records)
+        if cypher is JIRA_SOURCES_QUERY:
+            return FakeResult(self.jira_records)
         return FakeResult(self.records)
 
 
 class SourceDriver:
-    def __init__(self, records=(), upload_records=(), chat_records=()):
-        self.tx = SourceTx(records, upload_records, chat_records)
+    def __init__(self, records=(), upload_records=(), chat_records=(), jira_records=()):
+        self.tx = SourceTx(records, upload_records, chat_records, jira_records)
         self.opened = 0
 
     def session(self):
@@ -126,3 +130,12 @@ def test_bad_workspace_id_never_reaches_neo4j(bad):
     with pytest.raises(ValueError):
         fetch_source_summaries(driver, bad)
     assert driver.opened == 0
+
+
+def test_jira_issues_are_summarised_per_site_and_scoped_to_the_workspace():
+    driver = SourceDriver(
+        jira_records=[{"source_ref": "https://acme.atlassian.net", "issues": 3}]
+    )
+    (summary,) = fetch_source_summaries(driver, WS)
+    assert (summary.kind, summary.issues, summary.total_items) == ("jira", 3, 3)
+    assert "i.workspace_id = $workspace_id" in JIRA_SOURCES_QUERY

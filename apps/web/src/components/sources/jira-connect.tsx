@@ -7,7 +7,11 @@ import { Button } from "@/components/ui/button";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { FormField } from "@/components/ui/form-field";
 import { ApiError, apiRequest } from "@/lib/api";
-import type { JiraConnection } from "@/lib/api-types";
+import type {
+  JiraConnection,
+  JiraImportResult,
+  JiraProject,
+} from "@/lib/api-types";
 import { useSourceOptions } from "@/lib/use-source-options";
 
 /**
@@ -18,7 +22,14 @@ import { useSourceOptions } from "@/lib/use-source-options";
  * form never pre-fills it. Disconnecting deletes the stored credential and
  * stops syncing; already-ingested Jira items stay in the graph.
  */
-export function JiraConnect({ workspaceId }: { workspaceId: string }) {
+export function JiraConnect({
+  workspaceId,
+  onIngested,
+}: {
+  workspaceId: string;
+  /** Called after a successful import so the source list refreshes. */
+  onIngested?: () => void;
+}) {
   const router = useRouter();
   const { state: options } = useSourceOptions(workspaceId);
   const [connection, setConnection] = useState<JiraConnection | null>(null);
@@ -29,6 +40,9 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [projects, setProjects] = useState<JiraProject[] | null>(null);
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [result, setResult] = useState<string | null>(null);
 
   const fail = useCallback(
     (requestError: unknown, fallback: string) => {
@@ -36,7 +50,9 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
         router.replace("/login");
         return;
       }
-      setError(requestError instanceof ApiError ? requestError.message : fallback);
+      setError(
+        requestError instanceof ApiError ? requestError.message : fallback,
+      );
     },
     [router],
   );
@@ -88,6 +104,69 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
     }
   }
 
+  async function openProjects() {
+    if (!connection) return;
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      setProjects(
+        await apiRequest<JiraProject[]>(
+          `/api/workspaces/${workspaceId}/jira/projects`,
+        ),
+      );
+      setChosen(new Set(connection.selected_project_keys));
+    } catch (requestError) {
+      fail(requestError, "Unable to list Jira projects.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProjects() {
+    setBusy(true);
+    setError(null);
+    try {
+      setConnection(
+        await apiRequest<JiraConnection>(
+          `/api/workspaces/${workspaceId}/jira/projects`,
+          {
+            method: "PUT",
+            body: JSON.stringify({ project_keys: [...chosen] }),
+          },
+        ),
+      );
+      setProjects(null);
+    } catch (requestError) {
+      fail(requestError, "Could not save the project selection.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importIssues() {
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      const done = await apiRequest<JiraImportResult>("/api/ingest/jira", {
+        method: "POST",
+        body: JSON.stringify({ workspace_id: workspaceId }),
+      });
+      setResult(
+        `Imported ${done.issues.toLocaleString()} issue${done.issues === 1 ? "" : "s"} from ${done.site}.`,
+      );
+      onIngested?.();
+    } catch (requestError) {
+      fail(
+        requestError,
+        "Could not import from Jira. The Cortex server is unreachable.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function disconnect() {
     setBusy(true);
     setError(null);
@@ -96,7 +175,9 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
         method: "DELETE",
       });
       setConnection((current) =>
-        current ? { ...current, status: "disconnected", api_token: null } : null,
+        current
+          ? { ...current, status: "disconnected", api_token: null }
+          : null,
       );
       setConfirming(false);
     } catch (requestError) {
@@ -114,7 +195,10 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
       className="mt-12 scroll-mt-8"
     >
       <div className="border-b border-border/30 pb-4">
-        <h2 id="jira-heading" className="text-base font-semibold text-foreground">
+        <h2
+          id="jira-heading"
+          className="text-base font-semibold text-foreground"
+        >
           Jira
         </h2>
         <p className="mt-1 text-sm text-muted">
@@ -146,24 +230,127 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
               <dt className="w-24 text-muted">Status</dt>
               <dd className="text-foreground">{connection.status}</dd>
             </div>
+            <div className="flex gap-3">
+              <dt className="w-24 text-muted">Projects</dt>
+              <dd className="text-foreground">
+                {connection.selected_project_keys.length
+                  ? connection.selected_project_keys.join(", ")
+                  : "None selected"}
+              </dd>
+            </div>
           </dl>
+          {result ? (
+            <p role="status" className="mt-4 text-sm text-foreground">
+              {result}
+            </p>
+          ) : null}
+          {projects ? (
+            <fieldset className="mt-5 max-w-xl">
+              <legend className="text-sm font-medium text-foreground">
+                Projects to import
+              </legend>
+              {projects.length === 0 ? (
+                <p className="mt-2 text-sm text-muted">
+                  This token cannot see any projects.
+                </p>
+              ) : (
+                <ul className="mt-2 grid gap-2">
+                  {projects.map((project) => (
+                    <li key={project.key}>
+                      <label className="flex items-center gap-2 text-sm text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={chosen.has(project.key)}
+                          onChange={() =>
+                            setChosen((current) => {
+                              const next = new Set(current);
+                              if (!next.delete(project.key))
+                                next.add(project.key);
+                              return next;
+                            })
+                          }
+                        />
+                        {project.name} ({project.key})
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="mt-3 flex gap-3">
+                <Button
+                  type="button"
+                  size="small"
+                  disabled={busy || chosen.size === 0}
+                  onClick={saveProjects}
+                >
+                  Save projects
+                </Button>
+                <Button
+                  type="button"
+                  size="small"
+                  disabled={busy}
+                  onClick={() => setProjects(null)}
+                >
+                  Cancel
+                </Button>
+              </div>
+            </fieldset>
+          ) : (
+            <div className="mt-5 flex gap-3">
+              <Button
+                type="button"
+                size="small"
+                disabled={busy}
+                onClick={openProjects}
+              >
+                Choose projects
+              </Button>
+              <Button
+                type="button"
+                size="small"
+                disabled={busy || connection.selected_project_keys.length === 0}
+                onClick={importIssues}
+              >
+                {busy ? "Working…" : "Import issues"}
+              </Button>
+            </div>
+          )}
           {confirming ? (
-            <div role="alertdialog" aria-label="Disconnect Jira" className="mt-5 max-w-xl rounded-xl border border-border/30 p-4">
+            <div
+              role="alertdialog"
+              aria-label="Disconnect Jira"
+              className="mt-5 max-w-xl rounded-xl border border-border/30 p-4"
+            >
               <p className="text-sm text-foreground">
                 Disconnect Jira? The stored API token is deleted and syncing
                 stops. Issues already ingested stay in the graph.
               </p>
               <div className="mt-3 flex gap-3">
-                <Button type="button" size="small" disabled={busy} onClick={disconnect}>
+                <Button
+                  type="button"
+                  size="small"
+                  disabled={busy}
+                  onClick={disconnect}
+                >
                   Disconnect and keep data
                 </Button>
-                <Button type="button" size="small" disabled={busy} onClick={() => setConfirming(false)}>
+                <Button
+                  type="button"
+                  size="small"
+                  disabled={busy}
+                  onClick={() => setConfirming(false)}
+                >
                   Cancel
                 </Button>
               </div>
             </div>
           ) : (
-            <Button type="button" size="small" className="mt-5" onClick={() => setConfirming(true)}>
+            <Button
+              type="button"
+              size="small"
+              className="mt-5"
+              onClick={() => setConfirming(true)}
+            >
               Disconnect
             </Button>
           )}
@@ -178,9 +365,33 @@ export function JiraConnect({ workspaceId }: { workspaceId: string }) {
               already-ingested issues are re-linked, not duplicated.
             </p>
           ) : null}
-          <FormField id="jira-site" label="Site URL" placeholder="acme.atlassian.net" value={siteUrl} onChange={(e) => setSiteUrl(e.target.value)} required />
-          <FormField id="jira-email" label="Atlassian email" type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          <FormField id="jira-token" label="API token" type="password" autoComplete="off" hint="Create one in your Atlassian account security settings" value={apiToken} onChange={(e) => setApiToken(e.target.value)} required />
+          <FormField
+            id="jira-site"
+            label="Site URL"
+            placeholder="acme.atlassian.net"
+            value={siteUrl}
+            onChange={(e) => setSiteUrl(e.target.value)}
+            required
+          />
+          <FormField
+            id="jira-email"
+            label="Atlassian email"
+            type="email"
+            autoComplete="off"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          <FormField
+            id="jira-token"
+            label="API token"
+            type="password"
+            autoComplete="off"
+            hint="Create one in your Atlassian account security settings"
+            value={apiToken}
+            onChange={(e) => setApiToken(e.target.value)}
+            required
+          />
           <div>
             <Button type="submit" disabled={busy}>
               {busy ? "Checking…" : "Connect Jira"}

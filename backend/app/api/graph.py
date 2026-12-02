@@ -313,6 +313,7 @@ def read_graph_node_details(
         "DocumentSection",
         "Channel",
         "Message",
+        "JiraIssue",
     ],
     node_id: str,
     user: CurrentUser,

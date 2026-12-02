@@ -18,13 +18,15 @@ from sqlalchemy.orm import Session
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
 from app.api.rate_limit import RateLimiter
 from app.config import settings
-from app.jira.client import JiraClient, normalize_site_url
+from app.jira.client import PROJECT_KEY, JiraClient, normalize_site_url
 from app.models import JiraConnection
 from app.permissions import Permission
 from app.services.jira_connections import (
+    JiraNotConnected,
     disconnect_jira_keep_data,
     get_jira_connection,
     save_jira_connection,
+    usable_jira_connection,
 )
 from app.sources.base import (
     InvalidSourceRef,
@@ -157,3 +159,96 @@ def disconnect_jira(
     if not disconnect_jira_keep_data(session, workspace_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Jira is not connected")
     session.commit()
+
+
+class JiraProject(BaseModel):
+    key: str
+    name: str
+
+
+class SelectProjectsRequest(BaseModel):
+    project_keys: list[str] = Field(min_length=1, max_length=100)
+
+
+def open_jira_client(
+    session: Session, workspace_id: uuid.UUID, build_client
+) -> tuple[JiraClient, JiraConnection]:
+    """A client for the workspace's connection. The caller closes it."""
+    try:
+        row = usable_jira_connection(session, workspace_id)
+    except JiraNotConnected:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Jira is not connected. Connect it first."
+        )
+    return build_client(row.site_url, row.email, row.encrypted_api_token), row
+
+
+def _jira_http_error(error: Exception) -> HTTPException:
+    if isinstance(error, SourceUnauthorized):
+        return HTTPException(status.HTTP_502_BAD_GATEWAY, str(error))
+    if isinstance(error, SourceRateLimited):
+        return HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "Jira is rate limiting requests. Try again shortly.",
+            headers={"Retry-After": str(int(error.wait_seconds))},
+        )
+    return HTTPException(status.HTTP_502_BAD_GATEWAY, str(error))
+
+
+@router.get(
+    "/api/workspaces/{workspace_id}/jira/projects",
+    response_model=list[JiraProject],
+)
+def list_jira_projects(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    build_client=Depends(get_jira_client_builder),
+) -> list[JiraProject]:
+    """Projects the connected token can browse, for the picker. Calls Jira, so it
+    needs ``sources.write`` like every other action that spends the token."""
+    load_workspace_for_user(
+        session, user, workspace_id, permission=Permission.SOURCES_WRITE
+    )
+    client, _ = open_jira_client(session, workspace_id, build_client)
+    try:
+        return [JiraProject(**p) for p in client.list_projects()]
+    except (SourceUnauthorized, SourceRateLimited, SourceAPIError) as error:
+        raise _jira_http_error(error)
+    finally:
+        client.close()
+
+
+@router.put(
+    "/api/workspaces/{workspace_id}/jira/projects",
+    response_model=JiraConnectionResponse,
+)
+def select_jira_projects(
+    workspace_id: uuid.UUID,
+    body: SelectProjectsRequest,
+    user: CurrentUser,
+    session: DbSession,
+    build_client=Depends(get_jira_client_builder),
+) -> JiraConnectionResponse:
+    """Choose which projects are imported. Each key must be one the token can
+    actually see, which also keeps arbitrary text out of the JQL."""
+    load_workspace_for_user(
+        session, user, workspace_id, permission=Permission.SOURCES_WRITE
+    )
+    client, row = open_jira_client(session, workspace_id, build_client)
+    try:
+        known = {p["key"] for p in client.list_projects()}
+    except (SourceUnauthorized, SourceRateLimited, SourceAPIError) as error:
+        raise _jira_http_error(error)
+    finally:
+        client.close()
+    keys = list(dict.fromkeys(body.project_keys))
+    unknown = [k for k in keys if not PROJECT_KEY.match(k) or k not in known]
+    if unknown:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            f"Unknown Jira project: {', '.join(unknown[:5])}",
+        )
+    row.selected_project_keys = keys
+    session.commit()
+    return _response(row)

@@ -1,0 +1,77 @@
+"""T-1.3: writing Jira issues into the graph as ``JiraIssue`` nodes.
+
+Id is ``jira/<issue.id>``: the issue id is stable when an issue moves projects
+(the key is not), and the prefix keeps it a string so ``coerce_node_id`` never
+turns it into an int (see ``app/sources/README.md``, "Graph ids"). MERGE is on
+``(id, workspace_id)``, so re-importing updates in place and two workspaces never
+share a node. T-1.4 extends the property set (ADF description, assignee, ...).
+"""
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from neo4j import Driver
+
+from app.github.mapper import normalise_workspace_id
+
+UPSERT_ISSUES = """
+UNWIND $rows AS row
+MERGE (i:JiraIssue {id: row.id, workspace_id: $workspace_id})
+SET i += row.props
+"""
+
+
+def node_id(issue_id: str | int) -> str:
+    return f"jira/{issue_id}"
+
+
+def parse_jira_datetime(value: str | None) -> str | None:
+    """Jira writes ``2026-12-01T20:04:04.236-0500``; store ISO-8601 with a colon."""
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
+def issue_row(
+    issue: dict[str, Any], *, site_url: str, source_ref: str, connection_id: str
+) -> dict[str, Any]:
+    fields = issue.get("fields") or {}
+    status = fields.get("status") or {}
+    return {
+        "id": node_id(issue["id"]),
+        "props": {
+            "id": node_id(issue["id"]),
+            "external_id": str(issue["id"]),
+            "key": issue["key"],
+            "title": f'{issue["key"]}: {fields.get("summary") or ""}'.strip(),
+            "status": status.get("name"),
+            "project_key": (fields.get("project") or {}).get("key"),
+            "created_at": parse_jira_datetime(fields.get("created")),
+            "updated_at": parse_jira_datetime(fields.get("updated")),
+            "html_url": f'{site_url}/browse/{issue["key"]}',
+            "kind": "jira",
+            "source_ref": source_ref,
+            "connection_id": connection_id,
+        },
+    }
+
+
+def write_jira_graph(
+    driver: Driver,
+    *,
+    workspace_id: str | uuid.UUID,
+    rows: list[dict[str, Any]],
+) -> None:
+    """All rows in one transaction, so a failed import writes nothing."""
+    workspace = normalise_workspace_id(workspace_id)
+
+    def work(tx):
+        if rows:
+            tx.run(UPSERT_ISSUES, rows=rows, workspace_id=workspace)
+
+    with driver.session() as session:
+        session.execute_write(work)

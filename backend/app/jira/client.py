@@ -6,6 +6,10 @@ arbitrary host (SSRF). Errors reuse the shared ``Source*`` taxonomy, so the
 pipeline and the failure notices need no Jira-specific handling.
 """
 
+import logging
+import re
+from collections.abc import Iterator
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -17,7 +21,29 @@ from app.sources.base import (
     SourceUnauthorized,
 )
 
+logger = logging.getLogger(__name__)
+
 SITE_SUFFIX = ".atlassian.net"
+
+#: Fields the import needs; asking for fewer keeps pages small.
+ISSUE_FIELDS = [
+    "summary",
+    "description",
+    "status",
+    "assignee",
+    "issuetype",
+    "priority",
+    "created",
+    "updated",
+    "project",
+]
+PAGE_SIZE = 100
+#: Hard stop for the search loop (see ``iter_issues``): 100 x 500 = 50k issues.
+MAX_PAGES = 500
+
+#: Jira project keys. Checked before a key is put in JQL, so a key can never
+#: smuggle JQL syntax in.
+PROJECT_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,254}$")
 
 
 def normalize_site_url(raw: str) -> str:
@@ -91,3 +117,81 @@ class JiraClient:
             return str(response.json().get("displayName") or "Jira user")
         except ValueError as error:
             raise SourceAPIError("Jira returned an unreadable response.") from error
+
+    def _json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+        """One request, with Jira's failures mapped onto the ``Source*`` errors."""
+        try:
+            response = self._http.request(method, path, **kwargs)
+        except httpx.HTTPError as error:
+            raise SourceAPIError("Could not reach Jira.") from error
+        if response.status_code in (401, 403):
+            raise SourceUnauthorized("Jira rejected the stored credentials.")
+        if response.status_code == 429:
+            raise SourceRateLimited(float(response.headers.get("Retry-After", 30)))
+        if response.status_code != 200:
+            raise SourceAPIError(f"Jira answered {response.status_code} for {path}.")
+        try:
+            return response.json()
+        except ValueError as error:
+            raise SourceAPIError("Jira returned an unreadable response.") from error
+
+    def list_projects(self) -> list[dict[str, str]]:
+        """Every project the token can browse, as ``{"key", "name"}``."""
+        projects: list[dict[str, str]] = []
+        start = 0
+        while True:
+            page = self._json(
+                "GET",
+                "/rest/api/3/project/search",
+                params={"startAt": start, "maxResults": 50},
+            )
+            values = page.get("values", [])
+            projects += [{"key": p["key"], "name": p.get("name", p["key"])} for p in values]
+            if page.get("isLast", True) or not values:
+                return projects
+            start += len(values)
+
+    def iter_issues(self, jql: str) -> Iterator[dict[str, Any]]:
+        """Yield every issue matching ``jql``, one page at a time.
+
+        ``/search/jql`` pages with an opaque ``nextPageToken`` and has no total,
+        so pages are fetched in order. There is a known Jira bug where the token
+        repeats or ``isLast`` is never set; the loop stops (with a warning, and
+        without raising, so what was read is kept) on a repeated token, a page
+        whose issue keys equal the previous page's, or ``MAX_PAGES``.
+        """
+        token: str | None = None
+        seen_tokens: set[str] = set()
+        previous_keys: list[str] | None = None
+        for _ in range(MAX_PAGES):
+            body: dict[str, Any] = {
+                "jql": jql,
+                "fields": ISSUE_FIELDS,
+                "maxResults": PAGE_SIZE,
+            }
+            if token:
+                body["nextPageToken"] = token
+            page = self._json("POST", "/rest/api/3/search/jql", json=body)
+            issues = page.get("issues", [])
+            keys = [issue.get("key") for issue in issues]
+            if previous_keys is not None and keys and keys == previous_keys:
+                logger.warning("Jira search repeated a page; stopping the import")
+                return
+            yield from issues
+            previous_keys = keys
+            token = page.get("nextPageToken")
+            if page.get("isLast", not token) or not token:
+                return
+            if token in seen_tokens:
+                logger.warning("Jira search repeated a page token; stopping the import")
+                return
+            seen_tokens.add(token)
+        logger.warning("Jira search hit the %d-page cap; stopping the import", MAX_PAGES)
+
+
+def initial_jql(project_keys: list[str]) -> str:
+    """The first-import query. Keys are validated so they cannot alter the JQL."""
+    if not project_keys or not all(PROJECT_KEY.match(k) for k in project_keys):
+        raise InvalidSourceRef("Select at least one valid Jira project.")
+    quoted = ", ".join(f'"{key}"' for key in project_keys)
+    return f"project in ({quoted}) ORDER BY updated ASC"

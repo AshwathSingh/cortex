@@ -515,7 +515,10 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
       ) : null}
       {state.kind !== "loading" && !isWorkspaceLoading && canAddSources ? (
         <>
-          <JiraConnect workspaceId={workspaceId} />
+          <JiraConnect
+            workspaceId={workspaceId}
+            onIngested={() => setRequestVersion((version) => version + 1)}
+          />
           <ChatConnections
             workspaceId={workspaceId}
             onIngested={() => setRequestVersion((version) => version + 1)}

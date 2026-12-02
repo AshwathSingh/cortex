@@ -51,6 +51,9 @@ CONSTRAINTS = [
     "FOR (c:Channel) REQUIRE (c.id, c.workspace_id) IS UNIQUE",
     "CREATE CONSTRAINT message_workspace_unique IF NOT EXISTS "
     "FOR (m:Message) REQUIRE (m.id, m.workspace_id) IS UNIQUE",
+    # Jira issues (US-13); ids are ``jira/<issue id>``.
+    "CREATE CONSTRAINT jira_issue_workspace_unique IF NOT EXISTS "
+    "FOR (j:JiraIssue) REQUIRE (j.id, j.workspace_id) IS UNIQUE",
 ]
 
 

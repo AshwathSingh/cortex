@@ -354,6 +354,7 @@ describe("GraphExplorer", () => {
       "DocumentSection",
       "Channel",
       "Message",
+      "JiraIssue",
     ]);
   });
 

@@ -145,7 +145,8 @@ export type GraphNodeType =
   | "Document"
   | "DocumentSection"
   | "Channel"
-  | "Message";
+  | "Message"
+  | "JiraIssue";
 
 /** What `POST /api/workspaces/{id}/uploads` answers (US-09). */
 export type UploadResult = {
@@ -183,6 +184,10 @@ export type JiraConnection = {
   last_synced_at: string | null;
   workspace_id: string;
 };
+
+export type JiraProject = { key: string; name: string };
+
+export type JiraImportResult = { site: string; issues: number };
 
 /** One channel offered in the picker before ingestion. */
 export type ChannelOption = {

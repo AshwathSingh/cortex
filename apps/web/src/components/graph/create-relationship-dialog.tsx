@@ -23,6 +23,7 @@ const NODE_TYPE_LABELS: Record<GraphNode["type"], string> = {
   DocumentSection: "Section",
   Channel: "Channel",
   Message: "Message",
+  JiraIssue: "Jira issue",
 };
 
 const NODE_TYPE_STYLES: Record<GraphNode["type"], { colour: string; shape: string }> = {
@@ -42,6 +43,7 @@ const NODE_TYPE_STYLES: Record<GraphNode["type"], { colour: string; shape: strin
     colour: "var(--cortex-graph-message)",
     shape: "[clip-path:polygon(0%_0%,100%_0%,50%_100%)]",
   },
+  JiraIssue: { colour: "var(--cortex-graph-jira-issue)", shape: "rounded-[2px]" },
 };
 
 function Endpoint({

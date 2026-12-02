@@ -104,6 +104,8 @@ function mockFetch(status: number, body: unknown) {
     Promise.resolve(
       String(input).endsWith("/sources")
         ? jsonResponse(body, status)
+        : String(input).endsWith("/jira")
+          ? jsonResponse(null)
         : jsonResponse(
             String(input).endsWith("/sources/options") ? SOURCE_OPTIONS : [],
           ),
@@ -141,6 +143,8 @@ function mockApi(
     }
     if (String(input).endsWith("/sources/options"))
       return Promise.resolve(jsonResponse(SOURCE_OPTIONS));
+    // No Jira connection; `JiraConnect` has its own tests.
+    if (String(input).endsWith("/jira")) return Promise.resolve(jsonResponse(null));
     // Everything else the page reads -- chat connections, failure polling --
     // answers empty; each has tests of its own.
     if (!String(input).endsWith("/sources"))
@@ -313,7 +317,11 @@ describe("SourceInventory", () => {
       if (!String(input).endsWith("/sources")) {
         return Promise.resolve(
           jsonResponse(
-            String(input).endsWith("/sources/options") ? SOURCE_OPTIONS : [],
+            String(input).endsWith("/sources/options")
+              ? SOURCE_OPTIONS
+              : String(input).endsWith("/jira")
+                ? null
+                : [],
           ),
         );
       }
@@ -633,7 +641,9 @@ it("removes a source and announces success", async () => {
               : [source()]
             : String(input).endsWith("/sources/options")
               ? SOURCE_OPTIONS
-              : [],
+              : String(input).endsWith("/jira")
+                ? null
+                : [],
         ),
       );
     }),

@@ -29,6 +29,7 @@ const CONNECTED: JiraConnection = {
 
 function mockApi(handlers: {
   jira: () => Response;
+  route?: (url: string, init?: RequestInit) => Response | undefined;
   put?: () => Response;
   del?: () => Response;
 }) {
@@ -38,6 +39,8 @@ function mockApi(handlers: {
         can_manage_sources: true,
         providers: [{ kind: "jira", available: true, reason: null }],
       });
+    const routed = handlers.route?.(String(url), init);
+    if (routed) return routed;
     if (init?.method === "PUT") return handlers.put!();
     if (init?.method === "DELETE") return handlers.del!();
     return handlers.jira();
@@ -59,7 +62,9 @@ it("shows a clear error for rejected credentials and keeps the form", async () =
   await user.type(screen.getByLabelText("Atlassian email"), "me@acme.com");
   await user.type(screen.getByLabelText("API token"), "bad");
   await user.click(screen.getByRole("button", { name: "Connect Jira" }));
-  expect(await screen.findByText(/rejected the email or API token/)).toBeVisible();
+  expect(
+    await screen.findByText(/rejected the email or API token/),
+  ).toBeVisible();
   expect(screen.getByLabelText("API token")).toBeVisible();
 });
 
@@ -72,8 +77,12 @@ it("shows only a masked token once connected, and disconnect keeps data", async 
   expect(await screen.findByText("••••")).toBeVisible();
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Disconnect" }));
-  expect(screen.getByRole("alertdialog")).toHaveTextContent(/stay in the graph/);
-  await user.click(screen.getByRole("button", { name: "Disconnect and keep data" }));
+  expect(screen.getByRole("alertdialog")).toHaveTextContent(
+    /stay in the graph/,
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Disconnect and keep data" }),
+  );
   await waitFor(() =>
     expect(screen.getByText(/Jira is disconnected/)).toBeVisible(),
   );
@@ -81,4 +90,60 @@ it("shows only a masked token once connected, and disconnect keeps data", async 
     `/api/workspaces/${WS}/jira`,
     expect.objectContaining({ method: "DELETE" }),
   );
+});
+
+it("lets an editor pick projects and import their issues", async () => {
+  let saved: unknown;
+  const fetchMock = mockApi({
+    jira: () => json(CONNECTED),
+    route: (url, init) => {
+      if (url.endsWith("/jira/projects") && !init?.method)
+        return json([{ key: "KAN", name: "Kanban" }]);
+      if (url.endsWith("/jira/projects") && init?.method === "PUT") {
+        saved = JSON.parse(String(init.body));
+        return json({ ...CONNECTED, selected_project_keys: ["KAN"] });
+      }
+      if (url === "/api/ingest/jira")
+        return json({ site: CONNECTED.site_url, issues: 5 });
+    },
+  });
+  const onIngested = vi.fn();
+  render(<JiraConnect workspaceId={WS} onIngested={onIngested} />);
+  const user = userEvent.setup();
+  expect(
+    await screen.findByRole("button", { name: "Import issues" }),
+  ).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Choose projects" }));
+  await user.click(
+    await screen.findByRole("checkbox", { name: "Kanban (KAN)" }),
+  );
+  await user.click(screen.getByRole("button", { name: "Save projects" }));
+  expect(saved).toEqual({ project_keys: ["KAN"] });
+  await user.click(
+    await screen.findByRole("button", { name: "Import issues" }),
+  );
+  expect(await screen.findByText(/Imported 5 issues/)).toBeVisible();
+  expect(onIngested).toHaveBeenCalledTimes(1);
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/ingest/jira",
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
+it("shows the server's reason when the import fails", async () => {
+  mockApi({
+    jira: () => json({ ...CONNECTED, selected_project_keys: ["KAN"] }),
+    route: (url) =>
+      url === "/api/ingest/jira"
+        ? json(
+            { detail: "Jira rejected the stored credentials. Reconnect Jira." },
+            502,
+          )
+        : undefined,
+  });
+  render(<JiraConnect workspaceId={WS} />);
+  await userEvent
+    .setup()
+    .click(await screen.findByRole("button", { name: "Import issues" }));
+  expect(await screen.findByText(/Reconnect Jira/)).toBeVisible();
 });
