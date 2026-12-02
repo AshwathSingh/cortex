@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from app.services.assistant_evidence import (
-    MAX_ARTIFACTS, MAX_CONTENT_CHARS, RELATED_EVIDENCE, SEARCH_EVIDENCE, Neo4jEvidenceRetriever, evidence_excerpt, provider_passages, search_terms,
+    MAX_ARTIFACTS, MAX_CONTENT_CHARS, MAX_GRAPH_EVIDENCE, EXPAND_EVIDENCE, RELATED_EVIDENCE, SEARCH_EVIDENCE, Neo4jEvidenceRetriever, evidence_excerpt, provider_passages, search_terms,
 )
 from tests.payloads import TEST_WORKSPACE_ID, TEST_WORKSPACE_ID_B
 
@@ -16,6 +16,8 @@ class Tx:
         self.calls.append((query, params))
         if query == SEARCH_EVIDENCE:
             return [{"labels": ["Issue"], "props": {"id": 42, "title": "OAuth decision", "body": "Context" * 500}}]
+        if query == EXPAND_EVIDENCE:
+            return []
         return [{"source_labels": ["Issue"], "source_id": 42, "target_labels": ["PullRequest"],
                  "target_id": 99, "type": "MANUAL_RELATIONSHIP", "relationship_type": "IMPLEMENTS", "evidence": "Related change"}]
 
@@ -98,7 +100,7 @@ def test_weak_incidental_matches_do_not_crowd_a_strong_title_match():
     driver.tx = RankedTx()
     result = Neo4jEvidenceRetriever(lambda: driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID), 'Remove members')
     assert [item.node_key for item in result] == ['Issue:42']
-    assert driver.tx.calls[-1][1]['keys'] == ['Issue:42']
+    assert next(params for query, params in driver.tx.calls if query == RELATED_EVIDENCE)['keys'] == ['Issue:42']
 
 
 def test_excerpt_finds_relevant_context_beyond_the_document_prefix():
@@ -152,3 +154,57 @@ def test_connection_question_discards_generic_work_filler():
 ])
 def test_jev_question_paraphrases_have_the_same_retrieval_topic(question):
     assert search_terms(question) == ["jev"]
+
+
+@pytest.mark.integration
+def test_graph_expansion_excludes_inactive_foreign_and_author_hubs(graph, neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run("""
+        CREATE (seed:Issue {workspace_id:$ws, id:37101, title:'Uniquegraphseed', body:'Seed material'})
+        CREATE (good:PullRequest {workspace_id:$ws,id:37102,title:'Release change',body:'Readable supporting detail.'})
+        CREATE (bad:Issue {workspace_id:$other,id:37103,title:'Private',body:'Private supporting detail.'})
+        CREATE (pending:Issue {workspace_id:$ws,id:37104,title:'Pending',body:'Pending detail.'})
+        CREATE (rejected:Issue {workspace_id:$ws,id:37105,title:'Rejected',body:'Rejected detail.'})
+        CREATE (author:Author {workspace_id:$ws,id:37106,login:'someone'})
+        CREATE (unrelated:Issue {workspace_id:$ws,id:37107,title:'Other task',body:'Unrelated detail.'})
+        CREATE (crossed:Issue {workspace_id:$ws,id:37108,title:'Malformed',body:'Malformed edge detail.'})
+        CREATE (seed)-[:AGENT_RELATIONSHIP {status:'active',relationship_type:'IMPLEMENTS',confidence:0.9}]->(good)
+        CREATE (good)-[:MANUAL_RELATIONSHIP {relationship_type:'REFERENCES'}]->(seed)
+        CREATE (seed)-[:MANUAL_RELATIONSHIP]->(bad)
+        CREATE (seed)-[:AGENT_RELATIONSHIP {status:'pending_review'}]->(pending)
+        CREATE (seed)-[:AGENT_RELATIONSHIP {status:'rejected'}]->(rejected)
+        CREATE (author)-[:AUTHORED]->(seed)
+        CREATE (author)-[:AUTHORED]->(unrelated)
+        CREATE (seed)-[:MANUAL_RELATIONSHIP {workspace_id:$other}]->(crossed)
+        """,ws=TEST_WORKSPACE_ID,other=TEST_WORKSPACE_ID_B).consume()
+    result=Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Uniquegraphseed')
+    assert {item.node_key for item in result} == {'Issue:37101','PullRequest:37102'}
+    assert len(result[1].path) == 1
+    assert result[1].path[0]['origin'] == 'agent'
+    assert result[1].path[0]['confidence'] == '0.9'
+
+
+@pytest.mark.integration
+def test_graph_expansion_caps_fanout_and_avoids_document_sibling_paths(graph,neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run("""
+        CREATE (seed:DocumentSection {workspace_id:$ws,id:'graphcap/seed',heading:'Graphcapneedle',body:'Seed detail.'})
+        CREATE (doc:Document {workspace_id:$ws,id:'graphcap',filename:'Shared document'})
+        CREATE (sibling:DocumentSection {workspace_id:$ws,id:'graphcap/sibling',body:'Unrelated sibling detail.'})
+        CREATE (seed)-[:SECTION_OF]->(doc)
+        CREATE (sibling)-[:SECTION_OF]->(doc)
+        """,ws=TEST_WORKSPACE_ID).consume()
+    retriever=Neo4jEvidenceRetriever(lambda:neo4j_driver)
+    assert [item.node_key for item in retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Graphcapneedle')] == ['DocumentSection:graphcap/seed']
+    with neo4j_driver.session() as session:
+        session.run("""
+        MATCH (seed:DocumentSection {workspace_id:$ws,id:'graphcap/seed'})
+        UNWIND range(1,20) AS i
+        CREATE (n:Issue {workspace_id:$ws,id:37200+i,title:'Connected item',body:'Useful connected detail.'})
+        CREATE (seed)-[:MANUAL_RELATIONSHIP {relationship_type:'RELATED_TO'}]->(n)
+        """,ws=TEST_WORKSPACE_ID).consume()
+    first=retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Graphcapneedle')
+    second=retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Graphcapneedle')
+    assert len(first) == MAX_GRAPH_EVIDENCE
+    assert [item.node_key for item in first] == [item.node_key for item in second]
+    assert len(set(item.node_key for item in first)) == len(first)

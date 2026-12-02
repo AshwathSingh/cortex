@@ -13,6 +13,9 @@ from app.graph.queries import _display_title, _label_predicate, active_edge, nod
 from app.sources.base import KIND_DISCORD, KIND_GITHUB, KIND_SLACK
 
 MAX_ARTIFACTS = 4
+MAX_GRAPH_EVIDENCE = 8
+MAX_HOPS = 2
+MAX_NEIGHBORS = 8
 MAX_CONTENT_CHARS = 1800
 MAX_SOURCE_CHARS = 12_000
 MAX_RELATIONSHIPS = 2
@@ -56,6 +59,39 @@ LIMIT $limit
 """
 
 
+# One bounded hop at a time, rather than enumerating arbitrary variable-length
+# paths. Restrict traversal to content-bearing artifact relationships; authors
+# and channels are hubs, not useful evidence bridges for this first version.
+EXPAND_EVIDENCE = f"""
+MATCH (current)-[r:SECTION_OF|REPLY_TO|AGENT_RELATIONSHIP|MANUAL_RELATIONSHIP]-(neighbor)
+WHERE current.workspace_id = $workspace_id AND neighbor.workspace_id = $workspace_id
+  AND any(label IN labels(current) WHERE label + ':' + toString(current.id) = $key)
+  AND any(label IN labels(neighbor) WHERE label IN $labels)
+  AND {active_edge('r')}
+  AND coalesce(r.workspace_id, $workspace_id) = $workspace_id
+  AND NOT ($previous_type = 'SECTION_OF' AND type(r) = 'SECTION_OF')
+WITH neighbor, r, startNode(r) AS source, endNode(r) AS target
+RETURN labels(neighbor) AS labels,
+       {{id: neighbor.id, number: neighbor.number, title: neighbor.title,
+         heading: neighbor.heading, filename: neighbor.filename,
+         body: substring(coalesce(neighbor.body, ''), 0, $body_limit)}} AS props,
+       labels(source) AS source_labels, source.id AS source_id,
+       labels(target) AS target_labels, target.id AS target_id,
+       substring(coalesce(source.title, source.heading, source.filename, toString(source.id)), 0, 120) AS source_title,
+       substring(coalesce(target.title, target.heading, target.filename, toString(target.id)), 0, 120) AS target_title,
+       type(r) AS edge_type, coalesce(r.relationship_type, type(r)) AS relationship_type,
+       substring(coalesce(r.evidence, r.rationale, ''), 0, 160) AS evidence,
+       toString(r.confidence) AS confidence
+ORDER BY CASE type(r) WHEN 'SECTION_OF' THEN 2 ELSE
+             CASE coalesce(r.relationship_type, type(r)) WHEN 'RELATED_TO' THEN 1 ELSE 0 END END,
+         reduce(score = 0, term IN $terms | score +
+             CASE WHEN toLower(coalesce(neighbor.title, neighbor.heading, neighbor.filename, '') + ' ' + coalesce(neighbor.body, '')) CONTAINS term THEN 1 ELSE 0 END) DESC,
+         CASE WHEN size(trim(coalesce(neighbor.body, ''))) > 0 THEN 0 ELSE 1 END,
+         head(labels(neighbor)), neighbor.id, relationship_type
+LIMIT $limit
+"""
+
+
 @dataclass(frozen=True)
 class AssistantEvidence:
     citation_id: str
@@ -64,10 +100,11 @@ class AssistantEvidence:
     content: str
     relationships: tuple[dict[str, str], ...] = ()
     source_content: str | None = None
+    path: tuple[dict[str, str], ...] = ()
 
     def context(self) -> dict[str, Any]:
         return {"id": self.citation_id, "node_key": self.node_key, "title": self.title, "content": self.content,
-                "relationships": list(self.relationships)}
+                "relationships": list(self.relationships), "path": list(self.path)}
 
 
 PROVIDER_NAMES = frozenset((KIND_SLACK, KIND_DISCORD, KIND_GITHUB))
@@ -128,8 +165,9 @@ def search_terms(question: str) -> list[str]:
 
 
 class Neo4jEvidenceRetriever:
-    def __init__(self, driver_factory: Callable[[], Driver]):
+    def __init__(self, driver_factory: Callable[[], Driver], *, expand_graph: bool = True):
         self.driver_factory = driver_factory
+        self.expand_graph = expand_graph
 
     def retrieve(self, workspace_id: uuid.UUID, question: str) -> tuple[AssistantEvidence, ...]:
         workspace = normalise_workspace_id(workspace_id)
@@ -153,6 +191,48 @@ class Neo4jEvidenceRetriever:
             keys = [node_key(row["labels"], row["props"]["id"]) for row in nodes]
             edges = list(tx.run(RELATED_EVIDENCE, workspace_id=workspace, keys=keys,
                                 limit=MAX_ARTIFACTS * MAX_RELATIONSHIPS * 2)) if keys else []
+            # Preserve lexical seeds; graph discoveries occupy their own slots.
+            # Paths are discovery provenance, never substitutes for source text.
+            if self.expand_graph and not overview:
+                seen = set(keys)
+                frontier = [(key, (), "") for key in keys]
+                expansions = []
+                for _ in range(MAX_HOPS):
+                    following = []
+                    for key, path, previous_type in frontier:
+                        neighbors = tx.run(EXPAND_EVIDENCE, workspace_id=workspace,
+                                           key=key, previous_type=previous_type, terms=terms,
+                                           labels=list(ARTIFACT_LABELS),
+                                           body_limit=MAX_SOURCE_CHARS, limit=MAX_NEIGHBORS)
+                        for row in neighbors:
+                            neighbor_key = node_key(row["labels"], row["props"]["id"])
+                            if neighbor_key in seen or len(neighbor_key) > 1000:
+                                continue
+                            seen.add(neighbor_key)
+                            edge_type = row["edge_type"]
+                            edge = {
+                                "source": node_key(row["source_labels"], row["source_id"]),
+                                "target": node_key(row["target_labels"], row["target_id"]),
+                                "source_title": row["source_title"] or "",
+                                "target_title": row["target_title"] or "",
+                                "type": row["relationship_type"],
+                                "evidence": row["evidence"] or "",
+                                "origin": {"AGENT_RELATIONSHIP": "agent", "MANUAL_RELATIONSHIP": "manual"}.get(edge_type, "structural"),
+                                "confidence": row["confidence"] or "",
+                            }
+                            next_path = (*path, edge)
+                            if (row["props"].get("body") or "").strip():
+                                expansions.append({**dict(row), "path": next_path})
+                            if len(following) < MAX_NEIGHBORS:
+                                following.append((neighbor_key, next_path, edge_type))
+                            if len(expansions) >= MAX_GRAPH_EVIDENCE - len(nodes):
+                                break
+                        if len(expansions) >= MAX_GRAPH_EVIDENCE - len(nodes):
+                            break
+                    frontier = following
+                    if not frontier or len(expansions) >= MAX_GRAPH_EVIDENCE - len(nodes):
+                        break
+                nodes.extend(expansions)
             return nodes, edges
 
         with self.driver_factory().session() as session:
@@ -179,5 +259,6 @@ class Neo4jEvidenceRetriever:
             title = _display_title(label, row["props"]) or key
             result.append(AssistantEvidence(citation_id=f"E{len(result) + 1}", node_key=key,
                           title=title[:200], content=evidence_excerpt(row["props"].get("body") or "", terms),
-                          relationships=tuple(relationships), source_content=row["props"].get("body") or ""))
+                          relationships=tuple(relationships), source_content=row["props"].get("body") or "",
+                          path=row.get("path", ())))
         return tuple(result)
