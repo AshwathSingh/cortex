@@ -60,7 +60,8 @@ def parse_key(key: str) -> tuple[str, str]:
 
 
 # Labels are interpolated into Cypher, so they must come from this closed set.
-ARTIFACT_LABELS: tuple[str, ...] = ("PullRequest", "Issue", "DocumentSection")
+# JiraIssue (US-13): Jira issues are artifacts the Connection Agent links too.
+ARTIFACT_LABELS: tuple[str, ...] = ("PullRequest", "Issue", "DocumentSection", "JiraIssue")
 
 
 def _match(label: str, var: str) -> str:

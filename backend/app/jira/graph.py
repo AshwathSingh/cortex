@@ -4,7 +4,8 @@ Id is ``jira/<issue.id>``: the issue id is stable when an issue moves projects
 (the key is not), and the prefix keeps it a string so ``coerce_node_id`` never
 turns it into an int (see ``app/sources/README.md``, "Graph ids"). MERGE is on
 ``(id, workspace_id)``, so re-importing updates in place and two workspaces never
-share a node. T-1.4 extends the property set (ADF description, assignee, ...).
+share a node. ``SET +=`` overwrites every mapped property, a cleared assignee
+included, and leaves ``analysis_hash`` (the agent's) alone.
 """
 
 import uuid
@@ -14,6 +15,7 @@ from typing import Any
 from neo4j import Driver
 
 from app.github.mapper import normalise_workspace_id
+from app.jira.adf import adf_to_text
 
 UPSERT_ISSUES = """
 UNWIND $rows AS row
@@ -41,6 +43,7 @@ def issue_row(
 ) -> dict[str, Any]:
     fields = issue.get("fields") or {}
     status = fields.get("status") or {}
+    url = f'{site_url}/browse/{issue["key"]}'
     return {
         "id": node_id(issue["id"]),
         "props": {
@@ -48,11 +51,21 @@ def issue_row(
             "external_id": str(issue["id"]),
             "key": issue["key"],
             "title": f'{issue["key"]}: {fields.get("summary") or ""}'.strip(),
+            # Plain text, so the Connection Agent, Graph RAG and citations get a
+            # clean body. A status-only change leaves title+body, and so the
+            # agent's content hash, untouched: it is not re-analysed.
+            "body": adf_to_text(fields.get("description")),
             "status": status.get("name"),
+            "status_category": (status.get("statusCategory") or {}).get("key"),
+            "assignee": (fields.get("assignee") or {}).get("displayName"),
+            "issue_type": (fields.get("issuetype") or {}).get("name"),
+            "priority": (fields.get("priority") or {}).get("name"),
             "project_key": (fields.get("project") or {}).get("key"),
             "created_at": parse_jira_datetime(fields.get("created")),
             "updated_at": parse_jira_datetime(fields.get("updated")),
-            "html_url": f'{site_url}/browse/{issue["key"]}',
+            "html_url": url,
+            "source_url": url,
+            "source": "jira",
             "kind": "jira",
             "source_ref": source_ref,
             "connection_id": connection_id,
