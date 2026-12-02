@@ -34,8 +34,15 @@ def provider_with(handler, calls):
         def retrieve(self, workspace_id, question):
             calls.append((str(workspace_id), question))
             return (AssistantEvidence('E1', 'Issue:42', 'OAuth decision', 'Use PKCE for browser login.'),)
+    def stages(request):
+        schema = json.loads(request.content)['format']['properties']
+        if 'paragraphs' in schema:
+            return httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'The documented approach is PKCE for browser login.', 'citation_ids': ['E1']}]})}})
+        if 'supported' in schema:
+            return httpx.Response(200, json={'done': True, 'message': {'content': '{"supported": true}'}})
+        return handler(request)
     return OllamaAssistantProvider(Retriever(), base_url='http://localhost:11434', model='llama2:latest',
-                                   timeout_seconds=30, transport=httpx.MockTransport(handler))
+                                   timeout_seconds=30, transport=httpx.MockTransport(stages))
 
 
 @pytest.mark.parametrize('role', [Role.OWNER, Role.EDITOR, Role.VIEWER])
@@ -52,7 +59,7 @@ def test_authenticated_pipeline_returns_navigable_citations(api_db, role):
     response = client.post(URL, json={'question': 'Why PKCE?'})
     assert response.status_code == 200
     assert response.json()['citations'][0]['node_key'] == 'Issue:42'
-    assert 'Source excerpts' in response.json()['answer']
+    assert 'PKCE' in response.json()['answer']
     assert calls == [(TEST_WORKSPACE_ID, 'Why PKCE?')]
 
 
@@ -135,7 +142,7 @@ def test_live_member_removal_answer_explains_policy_instead_of_echoing(api_db, g
     assert response.status_code == 200, response.text
     body = response.json()
     assert body['answer'] != question
-    assert 'Source excerpts' in body['answer']
+    assert 'Source excerpts from indexed records:' not in body['answer']
     assert any(fragment in body['answer'] for fragment in ('members.manage', 'DELETE', 'last owner'))
     assert 'owners.manage' not in body['answer']
     assert 'gitlab' not in body['answer'].casefold()
@@ -163,7 +170,7 @@ def test_live_graph_walkthrough_uses_later_source_passage(api_db, graph, neo4j_d
     response = client.post(URL, json={'question': question})
     assert response.status_code == 200, response.text
     body = response.json()
-    assert 'Source excerpts' in body['answer']
+    assert 'Source excerpts from indexed records:' not in body['answer']
     assert any(word in body['answer'].casefold() for word in ('backend', 'frontend', 'canvas'))
     assert [item['node_key'] for item in body['citations']] == ['PullRequest:37001']
 
@@ -203,3 +210,28 @@ def test_live_slack_answer_does_not_borrow_discord_requirements(api_db, graph, n
     assert 'message content intent' not in result['answer'].casefold()
     assert '.env.example' not in result['answer']
     assert [item['node_key'] for item in result['citations']] == ['PullRequest:37001']
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(os.environ.get('CORTEX_TEST_OLLAMA') != '1', reason='Opt-in local model test: CORTEX_TEST_OLLAMA=1')
+@pytest.mark.parametrize('question', [
+    'Could you tell me the details about how jev is being utilised in this application',
+    'How is jev being used',
+])
+def test_live_jev_rephrasing_gets_a_cited_explanation(api_db, graph, neo4j_driver, monkeypatch, question):
+    client, sessions = api_db
+    sign_in_with_role(client, sessions, TEST_WORKSPACE_ID, Role.VIEWER)
+    with neo4j_driver.session() as session:
+        session.run("""CREATE (:DocumentSection {workspace_id: $ws, id: 'upload/test/1', heading: 'Jev',
+            body: 'Jev evaluates candidate relationships between project artifacts. The Connection Agent sends candidate pairs to Jev and uses probability thresholds to activate supported links or send uncertain links for review. Jev does not generate chat answers; the assistant uses Ollama.'})""", ws=TEST_WORKSPACE_ID).consume()
+    monkeypatch.setattr(settings, 'assistant_provider', 'ollama')
+    monkeypatch.setattr(settings, 'assistant_timeout_seconds', 90)
+    monkeypatch.setattr(assistant, 'get_driver', lambda: neo4j_driver)
+    response = client.post(URL, json={'question': question})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert 'jev' in result['answer'].casefold()
+    assert any(word in result['answer'].casefold() for word in ('relationship', 'connection agent'))
+    assert 'Source excerpts from indexed records' not in result['answer']
+    assert 'SECTION_OF' not in result['answer']
+    assert result['citations'][0]['node_key'] == 'DocumentSection:upload/test/1'

@@ -12,7 +12,7 @@ from app.config import Settings, settings
 from app.services.assistant import AssistantMessage, AssistantProviderError, PlaceholderAssistantProvider
 from app.services.assistant_evidence import AssistantEvidence
 from app.services.ollama_assistant import (
-    MAX_CONTEXT_CHARS, MAX_HISTORY_CHARS, NO_EVIDENCE, OllamaAssistantProvider, bounded_evidence, bounded_history, quote_options,
+    MAX_CONTEXT_CHARS, MAX_HISTORY_CHARS, NO_EVIDENCE, NO_READABLE_EVIDENCE, UNSUPPORTED_EVIDENCE, OllamaAssistantProvider, bounded_evidence, bounded_history, quote_options,
 )
 
 WORKSPACE = uuid.UUID('ccccccc0-0000-4000-8000-00000000c0de')
@@ -38,9 +38,16 @@ def model_response(**changes):
     return {'done': True, 'message': {'content': json.dumps(content)}}
 
 
-def run(handler, *, retriever=None, question='Why PKCE?', history=()):
+def run(handler, *, retriever=None, question='Why PKCE?', history=(), synthesis=None, check=None):
+    def stages(request):
+        schema = json.loads(request.content)['format']['properties']
+        if 'paragraphs' in schema:
+            return synthesis(request) if synthesis else httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'The documented approach is to use PKCE for browser login.', 'citation_ids': ['E1']}]})}})
+        if 'supported' in schema:
+            return check(request) if check else httpx.Response(200, json={'done': True, 'message': {'content': '{"supported": true}'}})
+        return handler(request)
     provider = OllamaAssistantProvider(retriever or Retriever(), base_url='http://localhost:11434',
-        model='llama2:latest', timeout_seconds=30, transport=httpx.MockTransport(handler))
+        model='llama2:latest', timeout_seconds=30, transport=httpx.MockTransport(stages))
     return asyncio.run(provider.answer(workspace_id=WORKSPACE, question=question, history=history))
 
 
@@ -79,7 +86,7 @@ def test_no_evidence_skips_the_model_entirely():
 
 def test_model_can_abstain_without_returning_its_unverified_text():
     result = run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[])))
-    assert result.answer == NO_EVIDENCE
+    assert result.answer == UNSUPPORTED_EVIDENCE
     assert result.citations == ()
 
 
@@ -157,9 +164,9 @@ def test_ollama_url_configuration_rejects_ambiguous_destinations(url):
         Settings(_env_file=None, ollama_base_url=url)
 
 
-def test_displayed_answer_contains_only_canonical_source_excerpts():
+def test_conversational_answer_keeps_canonical_evidence_separate():
     result = run(lambda request: httpx.Response(200, json=model_response()))
-    assert result.answer == 'Source excerpts from indexed records:\n\nOAuth decision\n“Use PKCE for browser login.”'
+    assert result.answer == 'The documented approach is to use PKCE for browser login. [1]'
     assert result.citations[0].description == 'Use PKCE for browser login.'
     assert 'The team chose' not in result.answer
 
@@ -184,7 +191,7 @@ def test_supporting_quote_accepts_markdown_and_whitespace_differences():
         'citation_id': 'E1', 'quote': 'Use **PKCE** for\n browser login.',
     }])))
     assert result.citations[0].node_key == 'Issue:42'
-    assert '“Use PKCE for browser login.”' in result.answer
+    assert result.citations[0].description == 'Use PKCE for browser login.'
     assert '**PKCE**' not in result.answer
 
 
@@ -222,3 +229,56 @@ def test_excerpt_options_preserve_permission_qualifiers_in_long_sentences():
 def test_freeform_model_prose_is_not_accepted_in_excerpt_mode():
     with pytest.raises(AssistantProviderError):
         run(lambda request: httpx.Response(200, json=model_response(answer='Slack needs a Discord setting.')))
+
+
+def test_empty_sections_cannot_turn_relationship_json_into_source_text():
+    relation = {"source": "DocumentSection:upload/a/1", "target": "Document:upload/a", "type": "SECTION_OF", "evidence": ""}
+    evidence = AssistantEvidence('E1', 'DocumentSection:upload/a/1', 'Jev', '', relationships=(relation,))
+    assert quote_options(evidence, 'How is Jev used?') == []
+    result = run(lambda request: pytest.fail('Empty sections must not reach the model'), retriever=Retriever((evidence,)), question='How is Jev used?')
+    assert result.answer == NO_READABLE_EVIDENCE
+    assert not result.citations
+    assert 'SECTION_OF' not in result.answer
+
+
+def test_metadata_cannot_be_selected_as_a_quote_even_when_real_text_exists():
+    relation = {"source": "Issue:42", "target": "Document:1", "type": "SECTION_OF"}
+    evidence = AssistantEvidence('E1', 'Issue:42', 'OAuth decision', 'Use PKCE for browser login.', relationships=(relation,))
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{'citation_id': 'E1', 'quote': json.dumps(relation)}])), retriever=Retriever((evidence,)))
+
+
+def test_unknown_explanation_citations_are_rejected():
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response()), synthesis=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'Unsupported detail.', 'citation_ids': ['E99']}]})}}))
+
+
+def test_rejected_explanation_falls_back_to_original_source_text():
+    result = run(lambda request: httpx.Response(200, json=model_response()),
+        synthesis=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'Only owners can use browser login.', 'citation_ids': ['E1']}]})}}),
+        check=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': '{"supported": false}'}}))
+    assert 'Only owners' not in result.answer
+    assert 'Use PKCE for browser login.' in result.answer
+    assert result.citations[0].description == 'Use PKCE for browser login.'
+
+
+def test_previous_model_answers_do_not_change_evidence_selection_context():
+    requests = []
+    def selection(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json=model_response())
+    run(selection, history=(AssistantMessage('assistant', 'PRIVATE_UNSUPPORTED_HISTORY'),))
+    assert 'PRIVATE_UNSUPPORTED_HISTORY' not in json.dumps(requests)
+
+
+def test_how_question_includes_operational_context_beyond_an_introductory_quote():
+    intro = 'Jev evaluates candidate relationships between project artifacts.'
+    detail = 'The Connection Agent sends candidate pairs to Jev for review.'
+    evidence = AssistantEvidence('E1', 'DocumentSection:test/1', 'Jev', intro + ' ' + detail)
+    drafts = []
+    def draft(request):
+        drafts.append(json.loads(json.loads(request.content)['messages'][-1]['content']))
+        return httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'The Connection Agent sends candidate pairs to Jev for review.', 'citation_ids': ['E1']}]})}})
+    run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{'citation_id': 'E1', 'quote': intro}])),
+        retriever=Retriever((evidence,)), question='How is Jev used?', synthesis=draft)
+    assert detail in drafts[0]['source_quotations'][0]['quotations']

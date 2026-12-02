@@ -17,7 +17,7 @@ MAX_CONTENT_CHARS = 1800
 MAX_SOURCE_CHARS = 12_000
 MAX_RELATIONSHIPS = 2
 ARTIFACT_LABELS = ("PullRequest", "Issue", "Document", "DocumentSection", "Message")
-STOP_WORDS = frozenset("a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
+STOP_WORDS = frozenset("details detail being used using use utilised utilized utilising utilizing application app project please kindly explain tell a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
 
 SEARCH_EVIDENCE = f"""
 MATCH (n)
@@ -34,7 +34,7 @@ WHERE score > 0 OR $overview
 RETURN labels(n) AS labels, score,
        {{id: n.id, number: n.number, title: n.title, heading: n.heading,
          filename: n.filename, body: substring(coalesce(n.body, ''), 0, $body_limit)}} AS props
-ORDER BY score DESC, head(labels(n)), n.id
+ORDER BY CASE WHEN size(trim(coalesce(n.body, ''))) > 0 THEN 0 ELSE 1 END, score DESC, head(labels(n)), n.id
 LIMIT $limit
 """
 
@@ -146,8 +146,10 @@ class Neo4jEvidenceRetriever:
             # Keep weak incidental matches from crowding a strong title match.
             # Overview requests intentionally retain the bounded sample.
             if nodes and not overview:
-                best_score = max(row.get("score", 1) for row in nodes)
-                nodes = [row for row in nodes if row.get("score", 1) >= best_score / 2]
+                readable = [row for row in nodes if (row["props"].get("body") or "").strip()]
+                candidates = readable or nodes
+                best_score = max(row.get("score", 1) for row in candidates)
+                nodes = [row for row in candidates if row.get("score", 1) >= best_score / 2]
             keys = [node_key(row["labels"], row["props"]["id"]) for row in nodes]
             edges = list(tx.run(RELATED_EVIDENCE, workspace_id=workspace, keys=keys,
                                 limit=MAX_ARTIFACTS * MAX_RELATIONSHIPS * 2)) if keys else []

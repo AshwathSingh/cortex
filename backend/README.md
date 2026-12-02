@@ -251,9 +251,12 @@ ASSISTANT_TIMEOUT_SECONDS=90
 ```
 
 Ollama must be running and the model must already be installed. The provider
-retrieves workspace-scoped Neo4j evidence and selects validated source excerpts;
-it does not generate free-form explanations. Missing evidence produces an explicit
-abstention, while model/graph failures produce retryable errors. The placeholder
+retrieves workspace-scoped Neo4j evidence, validates source quotations, and drafts
+cited conversational explanations. A separate model grounding check can reject
+unsupported prose, which falls back to the validated quotations. This is a model
+check, not a correctness guarantee. Missing source text receives a clarification;
+relationship metadata is never treated as a source quotation. Model/graph failures
+produce retryable errors. The placeholder
 remains the default unless `ASSISTANT_PROVIDER=ollama` is set.
 
 `CORTEX_TEST_OLLAMA=1` enables live model tests in

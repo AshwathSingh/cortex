@@ -31,8 +31,8 @@ Wikis and issue trackers don't fix this because they aren't a single source of t
 
 > **Status:** GitHub ingestion, the Explorer, authentication, workspace roles,
 > and the assistant UI/API contract are built. The assistant supports an opt-in
-> local Ollama provider that selects validated excerpts from workspace-scoped
-> graph evidence. Free-form synthesis and hosted providers remain planned. Slack, document uploads, and both agents are also planned.
+> local Ollama provider that explains workspace evidence in cited paragraphs,
+> with validated source quotations and a separate model grounding check. Hosted providers remain planned. Slack, document uploads, and both agents are also planned.
 
 ## How it works
 
@@ -153,7 +153,9 @@ sequenceDiagram
 
 ## The Graph-Aware Assistant
 
-The opt-in local assistant retrieves bounded, workspace-scoped evidence from Neo4j and asks Ollama to select relevant source quotations. The server validates selected IDs and quotations and displays the original excerpts with links to their graph artifacts. It abstains when no relevant evidence is retrieved. This is source-excerpt selection, not free-form synthesis; relevance can still be incomplete. Retrieval uses two fixed Cypher queries: keyword-ranked search for up to four artifacts, followed by bounded one-hop relationship metadata. It does not expand neighboring artifact bodies or perform multi-hop investigation, and responses do not include a retrieval-path trace.
+The opt-in local assistant retrieves bounded, workspace-scoped Neo4j evidence and selects quotations from readable source text. It then drafts a concise explanation, validates citation IDs, and runs a separate model grounding check. Rejected explanations fall back to the original quotations. The grounding check reduces unsupported paraphrases but is not a proof of correctness. Sources with missing explanatory text receive an explicit clarification instead of metadata presented as evidence.
+
+Retrieval uses keyword-ranked search for up to four artifacts followed by bounded one-hop relationship metadata. It does not expand neighboring artifact bodies or perform multi-hop investigation, and responses do not include a retrieval-path trace.
 
 ```mermaid
 sequenceDiagram
@@ -168,8 +170,8 @@ sequenceDiagram
     AS->>DB: Retrieve relevant nodes, edges, evidence
     DB-->>AS: Subgraph context
     AS->>LLM: Prompt with grounded context
-    LLM-->>AS: Selected source quotations
-    AS-->>UI: Validated excerpts + citations
+    LLM-->>AS: Quotations and cited explanation
+    AS-->>UI: Grounding-checked explanation or source-text fallback
     UI-->>U: Answer with clickable sources
 ```
 
@@ -193,7 +195,7 @@ What the repository uses today. Items marked _planned_ are in the design but not
 | Testing | pytest (backend), Vitest and Testing Library (frontend) | Backend unit tests need no Docker or network |
 | Local infrastructure | Docker Compose (Postgres, Neo4j) | Named volumes keep data between restarts |
 | Evidence storage | Object store (_planned_) | Keeps large raw content out of the graph |
-| Agents and assistant | Local Ollama excerpt selection with Pydantic validation; hosted synthesis _planned_ | Focus effort on graph quality and retrieval |
+| Agents and assistant | Local Ollama cited explanations, quote validation and grounding check; hosted providers _planned_ | Focus effort on graph quality and retrieval |
 
 ## Getting started
 
@@ -324,7 +326,7 @@ docs/images/       Architecture diagram
 | Invite and remove members, delete a workspace | In progress |
 | Slack and document ingestion, evidence store | Planned |
 | Connection Agent, Pruning Agent, flagged issues dashboard | Planned |
-| Graph-Aware Assistant UI and secured API | Done; opt-in local Ollama evidence selection; hosted synthesis planned |
+| Graph-Aware Assistant UI and secured API | Done; opt-in local Ollama cited explanations; hosted providers planned |
 | Jira integration | Stretch |
 
 ## Design principles

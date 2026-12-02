@@ -74,7 +74,9 @@ def test_real_retrieval_scopes_matches_and_relationships(graph, neo4j_driver):
             CREATE (a)-[:MANUAL_RELATIONSHIP]->(private)
         """, ws=TEST_WORKSPACE_ID, other=TEST_WORKSPACE_ID_B).consume()
     result = Neo4jEvidenceRetriever(lambda: neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID), "OAuth")
-    assert {item.node_key for item in result} == {"Issue:37001", "PullRequest:37002"}
+    assert {item.node_key for item in result} == {"Issue:37001"}
+    # The empty neighbor is relationship context, not standalone source text.
+    assert result[0].relationships[0]["target"] == "PullRequest:37002"
     assert all(edge["type"] == "IMPLEMENTS" for item in result for edge in item.relationships)
     assert any(item.relationships for item in result)
     assert all("private" not in item.title for item in result)
@@ -142,3 +144,11 @@ def test_provider_headings_scope_following_paragraphs_and_reset_at_shared_headin
 
 def test_connection_question_discards_generic_work_filler():
     assert search_terms('Could you tell me how does the slack connection work in this project?') == ['slack', 'connection']
+
+
+@pytest.mark.parametrize("question", [
+    "Could you tell me the details about how jev is being utilised in this application",
+    "How is jev being used", "How is Jev utilized in the app?",
+])
+def test_jev_question_paraphrases_have_the_same_retrieval_topic(question):
+    assert search_terms(question) == ["jev"]

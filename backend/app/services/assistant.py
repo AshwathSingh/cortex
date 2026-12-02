@@ -1,7 +1,7 @@
 """Typed boundary between the assistant API and an answer provider.
 
 The placeholder provider keeps US-34 deterministic; the Ollama adapter adds
-local selection of source excerpts without changing the API or frontend.
+cited local explanations with validated source quotations without changing the API.
 Provider adapters must validate model output before constructing these types.
 """
 
