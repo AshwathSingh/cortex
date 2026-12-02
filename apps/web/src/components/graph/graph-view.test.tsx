@@ -539,3 +539,20 @@ describe("GraphView artifact filters", () => {
     expect(screen.queryByRole("button", { name: "Clear search" })).not.toBeInTheDocument();
   });
 });
+
+
+it("opens a citation's details even when that artifact is outside the bulk graph", async () => {
+  const key = "Document:folder/a:b";
+  const details = { ...nodeDetails, key, id: "folder/a:b", type: "Document", title: "Cited document", content: "Exact cited text" };
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (new URL(url, "http://localhost").pathname.endsWith("/graph")) return Promise.resolve(jsonResponse(graph));
+    return Promise.resolve(jsonResponse(details));
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<GraphView workspaceId={WORKSPACE_ID} focusNodeKey={key} />);
+  expect(await screen.findByText("Exact cited text")).toBeInTheDocument();
+  expect(fetchMock).toHaveBeenCalledWith(`/api/workspaces/${WORKSPACE_ID}/graph/nodes/Document/folder%2Fa%3Ab`, expect.objectContaining({ credentials: "same-origin" }));
+  fireEvent.click(screen.getByRole("button", { name: /close details/i }));
+  expect(routerMock.replace).toHaveBeenCalledWith(`/workspaces/${WORKSPACE_ID}/graph`, { scroll: false });
+});

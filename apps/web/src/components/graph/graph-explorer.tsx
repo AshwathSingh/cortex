@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { routes } from "@/lib/routes";
 import { useEffect, useState } from "react";
 
 import { subscribeSourceRemovals } from "@/lib/workspace-data-events";
@@ -8,7 +10,7 @@ import { GraphView } from "@/components/graph/graph-view";
 import { PageHeader } from "@/components/ui/page-layout";
 import { useWorkspace } from "@/components/workspaces/workspace-context";
 
-export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
+export function GraphExplorer({ workspaceId, focusNodeKey }: { workspaceId: string; focusNodeKey?: string }) {
   const { workspace } = useWorkspace();
   const canEditGraph = workspace?.permissions.includes("sources.write") ?? false;
   // Bumped when an ingestion lands new data. The canvas is fetched once on
@@ -29,15 +31,17 @@ export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
           title="Graph"
           description="Explore the people and work connected in this workspace."
           action={
-            <GraphSyncStatus
-              workspaceId={workspaceId}
-              onGraphChanged={() => setGraphVersion((version) => version + 1)}
-            />
+            <div className="flex flex-col items-start gap-2 sm:items-end">
+              {focusNodeKey ? <Link href={routes.workspace.home(workspaceId)} className="min-h-9 text-xs text-muted hover:text-foreground">← Return to chat</Link> : null}
+              <GraphSyncStatus workspaceId={workspaceId} onGraphChanged={() => setGraphVersion((version) => version + 1)} />
+            </div>
           }
         />
       </div>
 
       <GraphView
+        key={`${workspaceId}:${focusNodeKey ?? ""}`}
+        focusNodeKey={focusNodeKey}
         workspaceId={workspaceId}
         reloadToken={graphVersion}
         canEdit={canEditGraph}

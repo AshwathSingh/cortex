@@ -22,6 +22,7 @@ import type {
   GraphSelection,
   WorkspaceGraph,
 } from "@/lib/api-types";
+import { routes } from "@/lib/routes";
 import { activityKey, targetFor } from "@/lib/graph-comment-target";
 import { useCommentActivity } from "@/lib/use-comment-activity";
 import { useConnectionActivity } from "@/lib/use-connection-activity";
@@ -96,8 +97,10 @@ export function GraphView({
   workspaceId,
   reloadToken = 0,
   canEdit = false,
+  focusNodeKey,
 }: {
   workspaceId: string;
+  focusNodeKey?: string;
   /** Change it to refetch the graph; the header bumps it after an ingestion. */
   reloadToken?: number;
   canEdit?: boolean;
@@ -105,7 +108,7 @@ export function GraphView({
   const router = useRouter();
   const workspaceContext = useOptionalWorkspace();
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [selection, setSelection] = useState<GraphSelection>(null);
+  const [selection, setSelection] = useState<GraphSelection>(focusNodeKey ? { kind: "node", key: focusNodeKey } : null);
   const [inspectorState, setInspectorState] = useState<InspectorState>({ kind: "loading" });
   // T-27.4: which nodes and edges carry comments, for the canvas badges.
   const { activity, refresh: refreshActivity } = useCommentActivity(workspaceId);
@@ -241,8 +244,9 @@ export function GraphView({
     [graph, visibleKeys],
   );
   const highlightedNodeKeys = useMemo(
-    () => graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key) : NO_HIGHLIGHTS,
-    [graphMatchesRequest, searchTerm, visibleNodes],
+    () => selection?.kind === "node" && selection.key === focusNodeKey ? [selection.key]
+      : graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key) : NO_HIGHLIGHTS,
+    [graphMatchesRequest, searchTerm, visibleNodes, selection, focusNodeKey],
   );
 
   function selectTypes(nextTypes: GraphNodeType[]) {
@@ -723,7 +727,10 @@ export function GraphView({
             <GraphInspector
               selection={selection}
               state={inspectorState}
-              onClose={() => setSelection(null)}
+              onClose={() => {
+                setSelection(null);
+                if (focusNodeKey) router.replace(routes.workspace.graph(workspaceId), { scroll: false });
+              }}
               onDelete={() => void removeSelectedEdge()}
               canEdit={canEdit}
             >
