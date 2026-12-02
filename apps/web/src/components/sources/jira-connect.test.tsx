@@ -162,3 +162,109 @@ it("shows the last sync time and offers Sync now once synced", async () => {
   expect(screen.queryByText("Never")).not.toBeInTheDocument();
   expect(screen.getByText("Last synced")).toBeVisible();
 });
+
+it("keeps data by default: the disconnect call carries no remove flag", async () => {
+  const fetchMock = mockApi({
+    jira: () => json(CONNECTED),
+    del: () => new Response(null, { status: 204 }),
+  });
+  render(<JiraConnect workspaceId={WS} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+  expect(screen.getByRole("radio", { name: /Keep Jira data/ })).toBeChecked();
+  await user.click(
+    screen.getByRole("button", { name: "Disconnect and keep data" }),
+  );
+  await waitFor(() =>
+    expect(screen.getByText(/Jira is disconnected/)).toBeVisible(),
+  );
+  expect(fetchMock).toHaveBeenCalledWith(
+    `/api/workspaces/${WS}/jira`,
+    expect.objectContaining({ method: "DELETE" }),
+  );
+});
+
+it("removing all data states the counts and needs the site name typed first", async () => {
+  const onIngested = vi.fn();
+  const fetchMock = mockApi({
+    jira: () => json(CONNECTED),
+    route: (url) =>
+      url.endsWith("/jira/removal-preview")
+        ? json({ artifacts: 12, edges: 30 })
+        : undefined,
+    del: () => new Response(null, { status: 204 }),
+  });
+  render(<JiraConnect workspaceId={WS} onIngested={onIngested} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+  await user.click(screen.getByRole("radio", { name: /Remove all Jira data/ }));
+  expect(
+    await screen.findByText(/removes 12 artifacts and 30 relationships/),
+  ).toBeVisible();
+  const remove = screen.getByRole("button", { name: "Remove all" });
+  expect(remove).toBeDisabled();
+  await user.type(
+    screen.getByLabelText(/Type acme.atlassian.net to confirm/),
+    "acme.atlassian.net",
+  );
+  expect(remove).toBeEnabled();
+  await user.click(remove);
+  await waitFor(() =>
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/workspaces/${WS}/jira?remove_data=true`,
+      expect.objectContaining({ method: "DELETE" }),
+    ),
+  );
+  expect(await screen.findByText(/all Jira data removed/)).toBeVisible();
+  expect(onIngested).toHaveBeenCalledTimes(1);
+});
+
+it("a wrong site name never enables the destructive button", async () => {
+  mockApi({
+    jira: () => json(CONNECTED),
+    route: (url) =>
+      url.endsWith("/jira/removal-preview")
+        ? json({ artifacts: 1, edges: 0 })
+        : undefined,
+  });
+  render(<JiraConnect workspaceId={WS} />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+  await user.click(screen.getByRole("radio", { name: /Remove all Jira data/ }));
+  await screen.findByText(/removes 1 artifact and 0 relationships/);
+  await user.type(screen.getByLabelText(/to confirm/), "other.atlassian.net");
+  expect(screen.getByRole("button", { name: "Remove all" })).toBeDisabled();
+});
+
+it("explains a rate limit and an outage without alarming the user", async () => {
+  mockApi({ jira: () => json({ ...CONNECTED, status: "rate_limited" }) });
+  const { unmount } = render(<JiraConnect workspaceId={WS} />);
+  expect(await screen.findByText(/rate limiting Cortex/)).toBeVisible();
+  unmount();
+  mockApi({ jira: () => json({ ...CONNECTED, status: "error" }) });
+  render(<JiraConnect workspaceId={WS} />);
+  expect(await screen.findByText(/last sync failed/)).toBeVisible();
+});
+
+it("a dead token pauses syncing and asks only for a new token", async () => {
+  const fetchMock = mockApi({
+    jira: () => json({ ...CONNECTED, status: "auth_error" }),
+    put: () => json({ ...CONNECTED, status: "connected" }),
+  });
+  render(<JiraConnect workspaceId={WS} />);
+  expect(await screen.findByText(/syncing is paused/)).toBeVisible();
+  expect(screen.getByLabelText("Site URL")).toHaveValue(
+    "https://acme.atlassian.net",
+  );
+  expect(screen.getByLabelText("Atlassian email")).toHaveValue("me@acme.com");
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText("API token"), "new-token");
+  await user.click(screen.getByRole("button", { name: "Connect Jira" }));
+  expect(await screen.findByText("connected")).toBeVisible();
+  const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+  expect(JSON.parse(String(put?.[1]?.body))).toEqual({
+    site_url: "https://acme.atlassian.net",
+    email: "me@acme.com",
+    api_token: "new-token",
+  });
+});

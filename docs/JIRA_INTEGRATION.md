@@ -1,13 +1,11 @@
-# Jira integration (US-13): spike notes (T-1.1)
+# Jira integration (US-13)
 
-Findings from the Jira Cloud REST API and how they map onto Cortex's existing
-source pipeline. Scope: Jira Cloud, API-token auth, read-only, selected
+How Jira Cloud is ingested, and the spike findings (T-1.1) behind it. Scope: Jira Cloud, API-token auth, read-only, selected
 projects, scheduled + manual sync. Out: Server/Data Center, OAuth 3LO,
 webhooks, write-back, comments, attachments.
 
-Not verified against a live site yet (no test site/token in this environment);
-the T-1.2 validation call is the first real contact. Everything below comes
-from the Jira Cloud v3 docs and the team's planning notes.
+Checked against a real Jira Cloud site during development (credentials, project
+listing, `search/jql` pagination, field shapes).
 
 ## API surface
 
@@ -72,12 +70,47 @@ from the Jira Cloud v3 docs and the team's planning notes.
   description changed; compare a content hash (the agent already has
   `content_hash`) before emitting.
 
-## Open points for later tasks
+## As built
 
-- Scheduler: no job runner was found in `app/` (the pipeline README defers a
-  queue). T-1.5 needs to check how the Connection Agent's async job is run and
-  reuse it, or add the smallest interval loop.
-- Moved issues (project change) keep their `issue.id`, so they update in place.
-- Deleted issues in Jira are not reported by JQL; the existing T-12.3 reconcile
-  pass would drop them on a *full* import, but an incremental sync cannot. Out
-  of scope; noted.
+| Piece | Where |
+| --- | --- |
+| Client: URL normalisation, validate, projects, paginated search, retries | `backend/app/jira/client.py` |
+| ADF to plain text | `backend/app/jira/adf.py` |
+| Issue to `JiraIssue` node mapping, removal preview | `backend/app/jira/graph.py` |
+| Adapter (initial and incremental) | `backend/app/sources/jira.py` |
+| Scheduler | `backend/app/jira/scheduler.py` (`JIRA_SYNC_INTERVAL_MINUTES`, 0 = off) |
+| Connection row, status, cursor | `backend/app/models/jira_connection.py`, `services/jira_connections.py` |
+| Endpoints | `api/jira.py` (connect, projects, preview, disconnect), `api/ingest.py` (`POST /api/ingest/jira`) |
+| UI | `jira-connect.tsx`, `jira-disconnect.tsx`; "Sync now" on the Sources row |
+
+- **Sync.** First run is a full import; afterwards `updated >= <cursor - 5 min>`
+  written in the Jira user's time zone (read from `/myself`). The cursor moves
+  to the *start* of a sync only after it fully succeeds. Changing the selected
+  projects resets it (a new project needs its full history).
+- **Lock.** The `data_sources` lease the pipeline already takes is the
+  per-connection lock: a scheduled sync that meets a running manual one skips,
+  and a manual one answers 409.
+- **Errors.** 429 waits for `Retry-After` (up to 30s, else it is reported and the
+  sync pauses), 5xx and network errors back off with jitter, 401/403 are never
+  retried. Connection status: `auth_error` pauses the schedule until the user
+  enters a new token (the pipeline's failure record also feeds the existing
+  ingestion-failure notice); `rate_limited` and `error` keep retrying on the
+  schedule; a successful sync returns to `connected`.
+- **Agent cost.** `JiraIssue` is an agent artifact. The agent hashes title + body
+  only, so a status-only or assignee-only change is not re-analysed.
+- **Disconnect.** Keep data (default): token deleted, row kept, cursor kept, so a
+  reconnect resumes and re-links by issue id. Remove all: the same, then the
+  shared `remove_source` deletes this site's artifacts and every attached edge
+  (journalled, resumable, audited as `user:<id>`), and the cursor is cleared.
+  Removing the Jira row from the Sources page does the same.
+
+## Known limits
+
+- The scheduler is an in-process thread (see the note in `scheduler.py`).
+- Issues deleted in Jira are not removed from the graph: JQL cannot report them,
+  and incremental sync only sees updates. A full re-import does not prune either.
+- The raw ADF is not stored, only its plain-text rendering.
+- "Remove all" runs synchronously inside the request (like other source
+  removals), not as a queued background job.
+- Status `syncing` is not used: the Sources row already shows "Syncing…" from the
+  pipeline's lease, and a crash would otherwise leave the connection stuck.

@@ -481,7 +481,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                       </Button>
                     ) : null}
                     {canAddSources &&
-                    ["github", "upload", "slack", "discord"].includes(
+                    ["github", "upload", "jira", "slack", "discord"].includes(
                       source.kind,
                     ) ? (
                       <Button

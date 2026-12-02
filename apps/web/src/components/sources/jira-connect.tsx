@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { FormField } from "@/components/ui/form-field";
+import { JiraDisconnect } from "@/components/sources/jira-disconnect";
 import { ApiError, apiRequest } from "@/lib/api";
 import type {
   JiraConnection,
@@ -22,6 +23,13 @@ import { useSourceOptions } from "@/lib/use-source-options";
  * form never pre-fills it. Disconnecting deletes the stored credential and
  * stops syncing; already-ingested Jira items stay in the graph.
  */
+const STATUS_NOTES: Record<string, string> = {
+  rate_limited:
+    "Jira is rate limiting Cortex. Syncing resumes automatically; nothing is lost.",
+  error:
+    "The last sync failed. It retries automatically, or use Sync now to retry immediately.",
+};
+
 export function JiraConnect({
   workspaceId,
   onIngested,
@@ -34,8 +42,10 @@ export function JiraConnect({
   const { state: options } = useSourceOptions(workspaceId);
   const [connection, setConnection] = useState<JiraConnection | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [siteUrl, setSiteUrl] = useState("");
-  const [email, setEmail] = useState("");
+  // null until typed: the form then falls back to the stored connection, so
+  // reconnecting after a dead token only asks for a new token.
+  const [siteUrl, setSiteUrl] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
   const [apiToken, setApiToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,11 +83,18 @@ export function JiraConnect({
     return () => controller.abort();
   }, [workspaceId, fail]);
 
+  const siteValue = siteUrl ?? connection?.site_url ?? "";
+  const emailValue = email ?? connection?.email ?? "";
   const availability =
     options.kind === "ready"
       ? options.data.providers.find((item) => item.kind === "jira")
       : null;
-  const active = connection && connection.status !== "disconnected";
+  // A dead token (auth_error) also shows the form: syncing is paused until a new
+  // one is entered, and the same site keeps its projects and cursor.
+  const active =
+    connection &&
+    connection.status !== "disconnected" &&
+    connection.status !== "auth_error";
 
   async function connect(event: FormEvent) {
     event.preventDefault();
@@ -89,8 +106,8 @@ export function JiraConnect({
         {
           method: "PUT",
           body: JSON.stringify({
-            site_url: siteUrl,
-            email,
+            site_url: siteValue,
+            email: emailValue,
             api_token: apiToken,
           }),
         },
@@ -173,26 +190,6 @@ export function JiraConnect({
     }
   }
 
-  async function disconnect() {
-    setBusy(true);
-    setError(null);
-    try {
-      await apiRequest<void>(`/api/workspaces/${workspaceId}/jira`, {
-        method: "DELETE",
-      });
-      setConnection((current) =>
-        current
-          ? { ...current, status: "disconnected", api_token: null }
-          : null,
-      );
-      setConfirming(false);
-    } catch (requestError) {
-      fail(requestError, "Could not disconnect Jira.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
     <section
       id="jira"
@@ -212,6 +209,11 @@ export function JiraConnect({
         </p>
       </div>
       <FeedbackAlert message={error} />
+      {result ? (
+        <p role="status" className="mt-4 text-sm text-foreground">
+          {result}
+        </p>
+      ) : null}
 
       {!loaded ? (
         <p role="status" className="mt-6 text-sm text-muted">
@@ -253,9 +255,9 @@ export function JiraConnect({
               </dd>
             </div>
           </dl>
-          {result ? (
-            <p role="status" className="mt-4 text-sm text-foreground">
-              {result}
+          {STATUS_NOTES[connection.status] ? (
+            <p role="status" className="mt-4 text-sm text-muted">
+              {STATUS_NOTES[connection.status]}
             </p>
           ) : null}
           {projects ? (
@@ -334,34 +336,31 @@ export function JiraConnect({
             </div>
           )}
           {confirming ? (
-            <div
-              role="alertdialog"
-              aria-label="Disconnect Jira"
-              className="mt-5 max-w-xl rounded-xl border border-border/30 p-4"
-            >
-              <p className="text-sm text-foreground">
-                Disconnect Jira? The stored API token is deleted and syncing
-                stops. Issues already ingested stay in the graph.
-              </p>
-              <div className="mt-3 flex gap-3">
-                <Button
-                  type="button"
-                  size="small"
-                  disabled={busy}
-                  onClick={disconnect}
-                >
-                  Disconnect and keep data
-                </Button>
-                <Button
-                  type="button"
-                  size="small"
-                  disabled={busy}
-                  onClick={() => setConfirming(false)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
+            <JiraDisconnect
+              workspaceId={workspaceId}
+              siteUrl={connection.site_url}
+              onCancel={() => setConfirming(false)}
+              onError={(requestError) =>
+                fail(requestError, "Could not disconnect Jira.")
+              }
+              onDisconnected={(removed) => {
+                setConnection((current) =>
+                  current
+                    ? {
+                        ...current,
+                        status: "disconnected",
+                        api_token: null,
+                        last_synced_at: removed ? null : current.last_synced_at,
+                      }
+                    : null,
+                );
+                setConfirming(false);
+                if (removed) {
+                  setResult("Jira disconnected and all Jira data removed.");
+                  onIngested?.();
+                }
+              }}
+            />
           ) : (
             <Button
               type="button"
@@ -379,15 +378,16 @@ export function JiraConnect({
         <form onSubmit={connect} className="mt-5 grid max-w-xl gap-4">
           {connection ? (
             <p className="text-sm text-muted">
-              Jira is disconnected. Reconnect {connection.site_url} to resume;
-              already-ingested issues are re-linked, not duplicated.
+              {connection.status === "auth_error"
+                ? `Jira rejected the stored API token, so syncing is paused. Enter a new token for ${connection.site_url} to resume.`
+                : `Jira is disconnected. Reconnect ${connection.site_url} to resume; already-ingested issues are re-linked, not duplicated.`}
             </p>
           ) : null}
           <FormField
             id="jira-site"
             label="Site URL"
             placeholder="acme.atlassian.net"
-            value={siteUrl}
+            value={siteValue}
             onChange={(e) => setSiteUrl(e.target.value)}
             required
           />
@@ -396,7 +396,7 @@ export function JiraConnect({
             label="Atlassian email"
             type="email"
             autoComplete="off"
-            value={email}
+            value={emailValue}
             onChange={(e) => setEmail(e.target.value)}
             required
           />

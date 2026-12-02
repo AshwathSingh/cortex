@@ -53,7 +53,11 @@ from app.sources.base import (
 )
 from app.sources.discord import DiscordAdapter
 from app.sources.github import GitHubAdapter
-from app.services.jira_connections import build_jira_adapter, finish_jira_sync
+from app.services.jira_connections import (
+    build_jira_adapter,
+    finish_jira_sync,
+    set_jira_status,
+)
 from app.sources.pipeline import (
     GraphUnavailable,
     IngestionOutcome,
@@ -329,6 +333,9 @@ def ingest_jira(
         # The caller's own session was already accepted above, so a 401 here is
         # Jira rejecting the stored token. Sent as 401 the web client would sign
         # the user out, so it goes out as a bad gateway with the same wording.
+        status_by_code = {401: "auth_error", 429: "rate_limited", 502: "error", 503: "error"}
+        if error.status_code in status_by_code:
+            set_jira_status(session, body.workspace_id, status_by_code[error.status_code])
         if error.status_code == 401:
             raise HTTPException(status_code=502, detail=error.detail)
         raise

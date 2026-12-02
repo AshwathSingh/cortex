@@ -7,8 +7,10 @@ pipeline and the failure notices need no Jira-specific handling.
 """
 
 import logging
+import random
 import re
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit
@@ -85,8 +87,17 @@ class JiraClient:
         *,
         transport: httpx.BaseTransport | None = None,
         timeout: float = 15,
+        max_retries: int = 3,
+        max_wait: float = 30,
+        sleep: Callable[[float], None] = time.sleep,
     ):
         self.site_url = site_url
+        self._max_retries = max_retries
+        #: Longest a request thread will wait out a rate limit. A longer
+        #: Retry-After is reported instead, so the sync pauses (and the schedule
+        #: tries again later) rather than parking a worker for minutes.
+        self._max_wait = max_wait
+        self._sleep = sleep
         self._http = httpx.Client(
             base_url=site_url,
             auth=(email, api_token),
@@ -120,22 +131,53 @@ class JiraClient:
         except ValueError as error:
             raise SourceAPIError("Jira returned an unreadable response.") from error
 
+    @staticmethod
+    def _backoff(attempt: int) -> float:
+        """1s, 2s, 4s... capped at 30s, with jitter so syncs do not retry in step."""
+        return min(30.0, 2.0**attempt) * random.uniform(0.5, 1.0)
+
     def _json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
-        """One request, with Jira's failures mapped onto the ``Source*`` errors."""
-        try:
-            response = self._http.request(method, path, **kwargs)
-        except httpx.HTTPError as error:
-            raise SourceAPIError("Could not reach Jira.") from error
-        if response.status_code in (401, 403):
-            raise SourceUnauthorized("Jira rejected the stored credentials.")
-        if response.status_code == 429:
-            raise SourceRateLimited(float(response.headers.get("Retry-After", 30)))
-        if response.status_code != 200:
-            raise SourceAPIError(f"Jira answered {response.status_code} for {path}.")
-        try:
-            return response.json()
-        except ValueError as error:
-            raise SourceAPIError("Jira returned an unreadable response.") from error
+        """One request, with Jira's failures mapped onto the ``Source*`` errors.
+
+        Transient failures are retried up to ``max_retries`` times: a 429 waits
+        for ``Retry-After`` (or backs off if it is absent), a 5xx or a network
+        error backs off. 401/403 are never retried: the token is dead and
+        re-asking only burns rate limit.
+        """
+        for attempt in range(self._max_retries + 1):
+            last = attempt == self._max_retries
+            try:
+                response = self._http.request(method, path, **kwargs)
+            except httpx.HTTPError as error:
+                if last:
+                    raise SourceAPIError("Could not reach Jira.") from error
+                self._sleep(self._backoff(attempt))
+                continue
+            status = response.status_code
+            if status in (401, 403):
+                raise SourceUnauthorized("Jira rejected the stored credentials.")
+            if status == 429:
+                try:
+                    wait = float(response.headers["Retry-After"])
+                except (KeyError, ValueError):
+                    wait = self._backoff(attempt)
+                if last or wait > self._max_wait:
+                    raise SourceRateLimited(wait)
+                logger.info("jira rate limited; waiting %.0fs", wait)
+                self._sleep(wait)
+                continue
+            if status >= 500:
+                if last:
+                    raise SourceAPIError(f"Jira answered {status} for {path}.")
+                self._sleep(self._backoff(attempt))
+                continue
+            if status != 200:
+                raise SourceAPIError(f"Jira answered {status} for {path}.")
+            try:
+                return response.json()
+            except ValueError as error:
+                raise SourceAPIError("Jira returned an unreadable response.") from error
+        raise AssertionError("unreachable")  # the loop always returns or raises
 
     def user_timezone(self) -> ZoneInfo | timezone:
         """The token owner's time zone. JQL date literals are read in it, so the

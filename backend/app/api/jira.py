@@ -11,14 +11,19 @@ validated against Jira before it is stored, and is never returned.
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from neo4j import Driver
+from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
 from app.api.rate_limit import RateLimiter
 from app.config import settings
+from app.db.neo4j_driver import get_driver
 from app.jira.client import PROJECT_KEY, JiraClient, normalize_site_url
+from app.jira.graph import removal_preview
 from app.models import JiraConnection
 from app.permissions import Permission
 from app.services.jira_connections import (
@@ -59,6 +64,10 @@ class JiraConnectionResponse(BaseModel):
     selected_project_keys: list[str]
     last_synced_at: datetime | None
     workspace_id: uuid.UUID
+
+
+def get_neo4j() -> Driver:
+    return get_driver()
 
 
 def get_jira_client_builder():
@@ -145,20 +154,77 @@ def read_jira(
     return _response(row) if row else None
 
 
+@router.get("/api/workspaces/{workspace_id}/jira/removal-preview")
+def jira_removal_preview(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    driver: Driver = Depends(get_neo4j),
+) -> dict[str, int]:
+    """What "Disconnect and remove all Jira data" would delete, for the confirmation."""
+    load_workspace_for_user(
+        session, user, workspace_id, permission=Permission.SOURCES_WRITE
+    )
+    row = get_jira_connection(session, workspace_id)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Jira is not connected")
+    try:
+        return removal_preview(driver, workspace_id=workspace_id, site_url=row.site_url)
+    except (Neo4jError, DriverError):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Graph database unavailable")
+
+
 @router.delete(
     "/api/workspaces/{workspace_id}/jira", status_code=status.HTTP_204_NO_CONTENT
 )
 def disconnect_jira(
-    workspace_id: uuid.UUID, user: CurrentUser, session: DbSession
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    remove_data: bool = Query(default=False),
+    driver: Driver = Depends(get_neo4j),
 ) -> None:
-    """Delete the stored credential and stop syncing. Ingested Jira artifacts and
-    their edges stay in the graph."""
+    """Delete the stored credential and stop syncing.
+
+    By default ingested Jira artifacts and their edges stay in the graph.
+    ``remove_data=true`` also deletes every artifact from this connection and
+    every edge attached to them, through the shared source-removal path (so the
+    audit log records it as ``user:<id>``). The credential is deleted and
+    committed first: if the removal is interrupted the user is still
+    disconnected, and the Sources page's Remove button finishes it (the removal
+    is journalled and resumable).
+    """
+    from app.services.source_removal import SourceChanged, remove_source
+
     load_workspace_for_user(
         session, user, workspace_id, permission=Permission.SOURCES_WRITE
     )
-    if not disconnect_jira_keep_data(session, workspace_id):
+    row = get_jira_connection(session, workspace_id)
+    if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Jira is not connected")
+    was_connected = disconnect_jira_keep_data(session, workspace_id)
+    if not remove_data:
+        if not was_connected:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Jira is not connected")
+        session.commit()
+        return
+    # A fresh connection must re-import everything it removed.
+    row.last_sync_cursor = None
+    row.last_synced_at = None
     session.commit()
+    try:
+        remove_source(
+            session, driver, workspace_id, "jira", row.site_url, actor=f"user:{user.id}"
+        )
+    except SourceChanged as error:
+        session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error))
+    except (Neo4jError, DriverError, SQLAlchemyError):
+        session.rollback()
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Removal could not finish. Retry to complete cleanup safely.",
+        )
 
 
 class JiraProject(BaseModel):

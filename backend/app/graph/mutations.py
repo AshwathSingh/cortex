@@ -267,6 +267,7 @@ MATCH (n {workspace_id: $workspace_id})
 WHERE ($kind = 'github' AND (n:Repository OR n:PullRequest OR n:Issue) AND n.repo = $ref)
    OR ($kind = 'upload' AND ((n:Document AND n.id = $document_id)
        OR (n:DocumentSection AND n.document_id = $document_id)))
+   OR ($kind = 'jira' AND n:JiraIssue AND n.source_ref = $ref)
    OR ($kind IN ['slack', 'discord'] AND n.kind = $kind AND n.source_ref = $ref
        AND ((n:Channel AND ($channel_id IS NULL OR n.id = $channel_id))
          OR (n:Message AND ($channel_id IS NULL OR n.channel_id = $channel_id))))

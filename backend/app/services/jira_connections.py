@@ -98,3 +98,22 @@ def finish_jira_sync(session: Session, row: JiraConnection, started) -> None:
     row.last_sync_cursor = started
     row.status = "connected"
     session.commit()
+
+
+def set_jira_status(session: Session, workspace_id: uuid.UUID, status: str) -> None:
+    """Record why syncing stopped or resumed (``auth_error`` pauses the schedule).
+    A disconnected connection stays disconnected."""
+    row = get_jira_connection(session, workspace_id)
+    if row is not None and row.status != "disconnected" and row.status != status:
+        row.status = status
+        session.commit()
+
+
+def status_for_error(error: BaseException) -> str:
+    from app.sources.base import SourceRateLimited, SourceUnauthorized
+
+    if isinstance(error, SourceUnauthorized):
+        return "auth_error"
+    if isinstance(error, SourceRateLimited):
+        return "rate_limited"
+    return "error"

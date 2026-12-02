@@ -27,6 +27,8 @@ from app.services.jira_connections import (
     JiraNotConnected,
     build_jira_adapter,
     finish_jira_sync,
+    set_jira_status,
+    status_for_error,
     usable_jira_connection,
 )
 from app.sources.base import SourceError
@@ -74,6 +76,9 @@ def sync_connection(workspace_id: uuid.UUID, *, build_client=JiraClient) -> bool
         except (JiraNotConnected, SyncInProgress, WorkspaceGone):
             return False
         except SourceError as error:
+            # The pipeline already recorded the failure for the Sources page and
+            # its notice; this is what pauses (auth) or keeps retrying the rest.
+            set_jira_status(session, workspace_id, status_for_error(error))
             logger.warning(
                 "scheduled jira sync failed workspace=%s error=%s",
                 workspace_id,

@@ -88,3 +88,25 @@ def write_jira_graph(
 
     with driver.session() as session:
         session.execute_write(work)
+
+
+REMOVAL_PREVIEW = """
+MATCH (n:JiraIssue {workspace_id: $workspace_id, source_ref: $ref})
+OPTIONAL MATCH (n)-[r]-()
+RETURN count(DISTINCT n) AS artifacts, count(DISTINCT r) AS edges
+"""
+
+
+def removal_preview(
+    driver: Driver, *, workspace_id: str | uuid.UUID, site_url: str
+) -> dict[str, int]:
+    """How many Jira artifacts, and edges attached to them (agent, manual and
+    pending alike), "Disconnect and remove all Jira data" would delete."""
+    workspace = normalise_workspace_id(workspace_id)
+    with driver.session() as session:
+        record = session.execute_read(
+            lambda tx: tx.run(
+                REMOVAL_PREVIEW, workspace_id=workspace, ref=site_url
+            ).single()
+        )
+    return {"artifacts": int(record["artifacts"]), "edges": int(record["edges"])}

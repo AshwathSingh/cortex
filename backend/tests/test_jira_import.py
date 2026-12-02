@@ -38,7 +38,7 @@ def issue(n, **fields):
     }
 
 
-def jira(pages=None, projects=None, search_status=200, search_headers=None, seen=None):
+def jira(pages=None, projects=None, search_status=200, search_headers=None, seen=None, sleeps=None):
     """A Jira whose search answers ``pages`` in order (repeating the last)."""
     pages = list(pages or [])
     calls = {"n": 0}
@@ -57,7 +57,12 @@ def jira(pages=None, projects=None, search_status=200, search_headers=None, seen
         return httpx.Response(200, json=page)
 
     return lambda site, email, token: JiraClient(
-        site, email, token, transport=httpx.MockTransport(handler)
+        site,
+        email,
+        token,
+        transport=httpx.MockTransport(handler),
+        # Never really sleep in tests; record what would have been waited.
+        sleep=(sleeps.append if sleeps is not None else lambda s: None),
     )
 
 

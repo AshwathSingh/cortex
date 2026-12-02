@@ -407,7 +407,7 @@ def create_graph_edge(
 
 
 class SourceRemovalRequest(BaseModel):
-    kind: Literal["github", "upload", "slack", "discord"]
+    kind: Literal["github", "upload", "jira", "slack", "discord"]
     external_ref: str = Field(min_length=1, max_length=512)
     channel_id: str | None = Field(default=None, min_length=1, max_length=512)
 
@@ -433,6 +433,19 @@ def delete_workspace_source(
     except (Neo4jError, DriverError, SQLAlchemyError):
         session.rollback()
         raise HTTPException(status_code=503, detail="Removal could not finish. Retry to complete cleanup safely.")
+    if body.kind == "jira":
+        # The site's data is gone, so the connection must not keep syncing it
+        # back in; a reconnect starts with a full import.
+        from app.services.jira_connections import (
+            disconnect_jira_keep_data,
+            get_jira_connection,
+        )
+
+        disconnect_jira_keep_data(session, workspace_id)
+        row = get_jira_connection(session, workspace_id)
+        if row is not None:
+            row.last_sync_cursor = row.last_synced_at = None
+        session.commit()
 
 
 @router.get("/{workspace_id}/sources/channels")
