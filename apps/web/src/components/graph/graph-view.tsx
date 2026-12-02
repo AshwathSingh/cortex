@@ -517,6 +517,7 @@ export function GraphView({
                 <button
                   type="button"
                   ref={suggestionTrigger}
+                  aria-haspopup="dialog"
                   aria-expanded={showSuggestions && !selection}
                   aria-controls={showSuggestions && !selection ? "suggested-connections-panel" : undefined}
                   onClick={() => { setShowSuggestions((open) => !open); setSelection(null); }}
@@ -715,15 +716,13 @@ export function GraphView({
           ) : null}
         </div>
         {showSuggestions && !selection ? (
-          <div className="fixed inset-x-0 bottom-0 top-[var(--cortex-mobile-header-height)] z-30 min-h-0 bg-background md:static md:z-auto md:w-[28rem] md:max-w-[46vw] md:shrink-0 md:border-l md:border-[var(--cortex-graph-divider)]">
-            <SuggestedConnections
-              workspaceId={workspaceId}
-              canEdit={canEdit}
-              version={connectionTick}
-              onChanged={refreshConnections}
-              onClose={() => { setShowSuggestions(false); refreshConnections(); suggestionTrigger.current?.focus(); }}
-            />
-          </div>
+          <SuggestedConnections
+            workspaceId={workspaceId}
+            canEdit={canEdit}
+            version={connectionTick}
+            onChanged={refreshConnections}
+            onClose={() => { setShowSuggestions(false); refreshConnections(); suggestionTrigger.current?.focus(); }}
+          />
         ) : null}
         {selection ? (
           <div className="absolute inset-x-0 bottom-0 z-10 max-h-[60%] overflow-y-auto border-t border-[var(--cortex-graph-divider)] bg-background p-4 md:static md:max-h-none md:w-[22rem] md:max-w-[40vw] md:shrink-0 md:border-l md:border-t-0">

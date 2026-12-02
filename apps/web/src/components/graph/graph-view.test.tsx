@@ -556,3 +556,25 @@ it("opens a citation's details even when that artifact is outside the bulk graph
   fireEvent.click(screen.getByRole("button", { name: /close details/i }));
   expect(routerMock.replace).toHaveBeenCalledWith(`/workspaces/${WORKSPACE_ID}/graph`, { scroll: false });
 });
+
+
+it("keeps the canvas mounted while reviewing suggestions and restores the graph trigger", async () => {
+  const user=userEvent.setup();
+  vi.stubGlobal('fetch',vi.fn((input:RequestInfo | URL)=>{
+    const url=new URL(String(input),'http://localhost').pathname;
+    if(url.endsWith('/connections/summary'))return Promise.resolve(jsonResponse({enabled:true,pending_review:1,analysis:{done:1}}));
+    if(url.endsWith('/connections/suggestions'))return Promise.resolve(jsonResponse([{id:'e1',relationship_type:'IMPLEMENTS',confidence:.6,evidence:'Related requirements',created_at:null,source:{key:node.key,type:node.type,title:node.title,url:null},target:{key:'Issue:30',type:'Issue',title:'Requirements',url:null}}]));
+    if(url.endsWith('/graph'))return Promise.resolve(jsonResponse(graph));
+    return Promise.resolve(jsonResponse(nodeDetails));
+  }));
+  render(<GraphView workspaceId={WORKSPACE_ID} />);
+  const canvas=await screen.findByTestId('visible-node-keys');
+  const trigger=await screen.findByRole('button',{name:/Suggested connections/});
+  await user.click(trigger);
+  expect(await screen.findByRole('dialog',{name:'Suggested connections'})).toHaveAttribute('open');
+  expect(screen.getByTestId('visible-node-keys')).toBe(canvas);
+  await user.click(screen.getByRole('button',{name:'Close suggested connections'}));
+  expect(screen.queryByRole('dialog',{name:'Suggested connections'})).not.toBeInTheDocument();
+  expect(screen.getByTestId('visible-node-keys')).toBe(canvas);
+  expect(trigger).toHaveFocus();
+});

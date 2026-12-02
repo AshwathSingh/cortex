@@ -11,6 +11,11 @@ import { isAnalysing } from "@/lib/use-connection-activity";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -104,15 +109,15 @@ describe("suggested connections list", () => {
 
   it("shows both artifacts, type, confidence and evidence", async () => {
     mount(true);
-    expect(await screen.findByRole("button", { name: /#1 Login bug/ })).toBeInTheDocument();
-    expect(screen.getAllByText("#2 Auth rewrite")).toHaveLength(2);
-    expect(screen.getByText(/55% agent score · An estimate, not verification/)).toBeInTheDocument();
+    expect(await screen.findByText("#1 Login bug")).toBeInTheDocument();
+    expect(screen.getByText("#2 Auth rewrite")).toBeInTheDocument();
+    expect(screen.getByText(/55% agent score/)).toBeInTheDocument();
     expect(screen.getByText(/probability 55%/)).toBeInTheDocument();
   });
 
   it("gives viewers the list but no buttons", async () => {
     mount(false);
-    await screen.findByRole("button", { name: /#1 Login bug/ });
+    await screen.findByText("#1 Login bug");
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });

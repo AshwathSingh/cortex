@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SuggestedConnections } from "./suggested-connections";
 import type { ConnectionSuggestion } from "@/lib/api-types";
 
@@ -18,6 +18,11 @@ function mockFetch(handler?: (url: string, init?: RequestInit) => Promise<Respon
   vi.stubGlobal("fetch", mock);
   return mock;
 }
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
+});
+
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("suggestion review workflow", () => {
@@ -37,23 +42,26 @@ describe("suggestion review workflow", () => {
     const user = userEvent.setup();
     mockFetch();render(<SuggestedConnections {...props} />);
     await screen.findByLabelText("Selected relationship");
+    await user.click(screen.getByRole("button", { name: "Browse queue" }));
     await user.click(screen.getByRole("combobox", { name: "Relationship type: All types" }));
     await user.click(screen.getByRole("option", { name: "depends on" }));
-    expect(within(screen.getByLabelText("Selected relationship")).getByText("Recovery task")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Suggestions awaiting review" })).toHaveTextContent("Recovery task");
     await user.type(screen.getByRole("searchbox"), "unmatched");
     expect(screen.getByText("No suggestions match these filters.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await user.click(screen.getByRole("button", { name: "Back to review" }));
     expect(screen.getByLabelText("Selected relationship")).toBeInTheDocument();
   });
 
-  it("uses keyboard navigation without interpreting typing as review shortcuts", async () => {
+  it("uses keyboard navigation without interpreting search typing as review shortcuts", async () => {
     const user = userEvent.setup();mockFetch();render(<SuggestedConnections {...props} />);
-    const list=await screen.findByRole("navigation", { name: "Suggestions awaiting review" });
-    await user.click(within(list).getAllByRole("button")[0]);
-    await user.keyboard("j");
-    expect(within(list).getAllByRole("button")[1]).toHaveFocus();
+    await screen.findByLabelText("Selected relationship");
+    await user.click(screen.getByRole("button", { name: "Next suggestion" }));
     expect(within(screen.getByLabelText("Selected relationship")).getByText("Recovery task")).toBeInTheDocument();
+    await user.keyboard("j");
+    expect(within(screen.getByLabelText("Selected relationship")).getByText("Retry limits")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Browse queue" }));
     await user.type(screen.getByRole("searchbox"), "Retry");
     expect(screen.getByRole("searchbox")).toHaveValue("Retry");
     await user.keyboard("{Escape}");
@@ -93,6 +101,8 @@ describe("suggestion review workflow", () => {
       return Promise.resolve(json(items));
     });
     const view=render(<SuggestedConnections {...props} />);
+    await screen.findByLabelText("Selected relationship");
+    fireEvent.click(screen.getByRole("button", { name: "Browse queue" }));
     const list=await screen.findByRole("navigation", { name: "Suggestions awaiting review" });
     fireEvent.click(within(list).getAllByRole("button")[1]);
     view.rerender(<SuggestedConnections {...props} version={1} />);
@@ -116,6 +126,7 @@ describe("suggestion review workflow", () => {
     fireEvent.click(screen.getByRole('button',{name:'Approve'}));
     await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent('Connection approved'));
     await act(async()=>refresh?.(json(items)));
+    fireEvent.click(screen.getByRole('button',{name:'Browse queue'}));
     expect(within(screen.getByRole('navigation',{name:'Suggestions awaiting review'})).queryByText('Delivery worker')).not.toBeInTheDocument();
   });
 
@@ -168,12 +179,44 @@ describe("suggestion review workflow", () => {
     mockFetch((_url,init)=>init?.method==='POST' ? new Promise(resolve=>{finish=resolve;}) : undefined);
     render(<SuggestedConnections {...props} />);
     await user.click(await screen.findByRole('button',{name:'Approve'}));
+    await user.click(screen.getByRole('button',{name:'Browse queue'}));
     const row=within(screen.getByRole('navigation',{name:'Suggestions awaiting review'})).getAllByRole('button')[2];
     await user.click(row);
     await act(async()=>finish?.(json({status:'active'})));
     await new Promise(resolve=>setTimeout(resolve,30));
-    expect(row).toHaveFocus();
+    expect(screen.getByRole('heading',{name:'Suggested connections'})).toHaveFocus();
     expect(within(screen.getByLabelText('Selected relationship')).getByText('Retry limits')).toBeInTheDocument();
+  });
+
+  it("opens a focused dialog with the queue and rationale collapsed", async () => {
+    mockFetch();render(<SuggestedConnections {...props} />);
+    const dialog=await screen.findByRole('dialog',{name:'Suggested connections'});
+    expect(dialog).toHaveAttribute('open');
+    expect(dialog).toHaveAttribute('aria-modal','true');
+    await screen.findByLabelText('Selected relationship');
+    expect(screen.queryByRole('navigation',{name:'Suggestions awaiting review'})).not.toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading',{name:'Agent rationale'}).closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByRole('heading',{name:'Suggested connections'})).toHaveFocus();
+  });
+
+  it("reveals long source text only when requested", async () => {
+    const user=userEvent.setup();
+    mockFetch((url)=>url.includes('/graph/nodes/') ? Promise.resolve(json({content:'A short source passage. '.repeat(15)+'ENDING-MARKER'})) : undefined);
+    render(<SuggestedConnections {...props} />);
+    const source=await screen.findByLabelText('Source artifact');
+    const full=await within(source).findByText(/ENDING-MARKER/);
+    expect(full).not.toBeVisible();
+    await user.click(within(source).getByText('Read more source text'));
+    expect(full).toBeVisible();
+  });
+
+  it("handles native modal cancellation without taking a decision", async () => {
+    const fetch=mockFetch();const onClose=vi.fn();
+    render(<SuggestedConnections {...props} onClose={onClose} />);
+    fireEvent(await screen.findByRole('dialog',{name:'Suggested connections'}),new Event('cancel',{cancelable:true}));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
   });
 
 });
