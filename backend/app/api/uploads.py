@@ -155,11 +155,11 @@ async def upload_document(
 
     try:
         extracted = extract_document(filename, data)
+        sections = split_into_sections(extracted.text)
     except tuple(REJECTION_STATUS) as rejection:
         _check_upload_fence(session, workspace_id, filename, revision)
         raise _rejected(session, workspace_id, filename, rejection)
 
-    sections = split_into_sections(extracted.text)
     document = prepare(filename, data, extracted.format, sections)
 
     _check_upload_fence(session, workspace_id, filename, revision)
