@@ -302,14 +302,13 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
     <PageShell>
       <PageHeader
         headingId="sources-title"
-        eyebrow="Knowledge inputs"
         title="Sources"
-        description="Repositories, documents and chat channels Cortex uses to build this workspace's project memory."
+        description="Repositories, documents, and conversations connected to this workspace."
         action={
           canAddSources ? (
             <Link
               href={routes.workspace.addSource(workspaceId)}
-              className={buttonClassName({ variant: "primary" })}
+              className={buttonClassName({ variant: "primary", size: "small" })}
             >
               Add source
             </Link>
@@ -380,40 +379,44 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
 
       {state.kind === "ready" && !isWorkspaceLoading && sources.length > 0 ? (
         <section aria-labelledby="indexed-sources-heading" className="mt-8">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/30 pb-4">
-            <div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2
                 ref={inventoryHeading}
                 tabIndex={-1}
                 id="indexed-sources-heading"
-                className="text-base font-semibold text-foreground"
+                className="text-xs font-medium text-muted"
               >
                 Indexed sources
               </h2>
-              <p className="mt-1 text-sm text-muted">
+              <p className="text-xs text-subtle">
                 {itemLabel(sources.length, "source")} ·{" "}
                 {itemLabel(indexedItems, "item")} indexed
               </p>
             </div>
           </div>
 
-          <div className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-            <label className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-border/25 py-1.5">
+            <label className="relative w-full min-w-0 sm:w-60 lg:w-72">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-subtle">
+                <circle cx="8.5" cy="8.5" r="5" />
+                <path d="m12.5 12.5 4 4" />
+              </svg>
               <span className="sr-only">Search sources</span>
               <input
                 type="search"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder="Search sources…"
-                className="min-h-11 w-full rounded-lg border border-border/30 bg-surface/35 px-3 text-sm text-foreground placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-accent-bright"
+                className="min-h-11 w-full rounded-md bg-transparent pl-8 pr-2 text-xs text-foreground placeholder:text-subtle hover:bg-surface/35 focus:bg-surface/35 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9"
               />
             </label>
-            <label>
+            <label className="relative">
               <span className="sr-only">Source provider</span>
               <select
                 value={provider}
                 onChange={(event) => setProvider(event.target.value as SourceKind | "all")}
-                className="min-h-11 w-full rounded-lg border border-border/30 bg-background px-3 text-sm text-muted focus-visible:outline-2 focus-visible:outline-accent-bright"
+                className="min-h-11 cursor-pointer appearance-none rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs text-muted hover:bg-surface/50 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9 [&>option]:bg-background"
               >
                 <option value="all">All providers</option>
                 <option value="github">GitHub</option>
@@ -421,23 +424,29 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                 <option value="slack">Slack</option>
                 <option value="discord">Discord</option>
               </select>
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-subtle">
+                <path d="m4 6 4 4 4-4" />
+              </svg>
             </label>
-            <label>
+            <label className="relative">
               <span className="sr-only">Source status</span>
               <select
                 value={status}
                 onChange={(event) => setStatus(event.target.value as SourceSyncStatus | "all")}
-                className="min-h-11 w-full rounded-lg border border-border/30 bg-background px-3 text-sm text-muted focus-visible:outline-2 focus-visible:outline-accent-bright"
+                className="min-h-11 cursor-pointer appearance-none rounded-md border-0 bg-transparent py-1 pl-2 pr-7 text-xs text-muted hover:bg-surface/50 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9 [&>option]:bg-background"
               >
                 <option value="all">All statuses</option>
                 <option value="FAILED">Needs attention</option>
                 <option value="PENDING">Syncing</option>
                 <option value="SUCCESS">Connected</option>
               </select>
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-subtle">
+                <path d="m4 6 4 4 4-4" />
+              </svg>
             </label>
           </div>
           {hasFilters ? (
-            <div className="flex items-center justify-between gap-3 pb-3 text-xs text-muted">
+            <div className="flex items-center justify-between gap-3 pt-2 text-xs text-muted">
               <p role="status">Showing {visibleSources.length} of {itemLabel(sources.length, "source")}</p>
               <button type="button" onClick={clearFilters} className="min-h-11 px-2 text-accent-bright hover:text-foreground">
                 Clear filters
@@ -469,7 +478,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                           href={href}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex max-w-full items-center gap-1.5 font-medium text-foreground transition-colors hover:text-accent-bright"
+                          className="inline-flex max-w-full items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-accent-bright"
                         >
                           <span className="truncate">{title}</span>
                           <ArrowUpRightIcon />
@@ -483,7 +492,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                         // An uploaded file was read and discarded, and Slack
                         // has no addressable URL for a team that does not depend
                         // on its own subdomain, so there is nothing to open.
-                        <p className="truncate font-medium text-foreground">
+                        <p className="truncate text-sm font-medium text-foreground">
                           {title}
                         </p>
                       )}
@@ -496,14 +505,14 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                       />
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-6 lg:justify-end">
-                    <dl className="grid auto-cols-fr grid-flow-col gap-6 text-right">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:justify-end">
+                    <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                       {meta.countColumns.map((column) => (
-                        <div key={column.label}>
-                          <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-subtle">
+                        <div key={column.label} className="flex items-baseline gap-1.5">
+                          <dt className="text-xs text-subtle">
                             {column.label}
                           </dt>
-                          <dd className="mt-1 font-mono text-sm text-foreground">
+                          <dd className="order-first font-mono text-xs tabular-nums text-muted">
                             {column.value(source).toLocaleString()}
                           </dd>
                         </div>
@@ -513,7 +522,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                       <Button
                         type="button"
                         size="small"
-                        variant="muted"
+                        variant="ghost"
                         aria-label={`Re-sync ${title}`}
                         onClick={() => void resync(source.repo)}
                         disabled={isSyncing || source.status === "PENDING"}
