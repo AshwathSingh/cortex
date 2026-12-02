@@ -249,3 +249,17 @@ def test_rate_limit_is_scoped_to_authenticated_user_and_workspace(api_db):
         == 200
     )
     assert len(provider.calls) == 3
+
+
+def test_provider_artifact_target_reaches_the_citation_contract(api_db):
+    class ArtifactProvider:
+        async def answer(self, **kwargs):
+            return AssistantAnswer(answer="Artifact answer", citations=(AssistantCitation(
+                id="artifact-1", kind="graph", label="Message", description="Original context",
+                node_key="Message:slack/C1/123.456",
+            ),))
+
+    client, _, _ = setup(api_db, provider=ArtifactProvider())
+    response = client.post(URL, json={"question": "What was decided?"})
+    assert response.status_code == 200
+    assert response.json()["citations"][0]["node_key"] == "Message:slack/C1/123.456"

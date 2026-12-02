@@ -236,3 +236,27 @@ IPs, not the proxy's (127.0.0.1 is trusted by default).
 pip install pip-audit   # in a separate venv, so it is not a project dependency
 pip freeze > /tmp/installed.txt && pip-audit -r /tmp/installed.txt --no-deps --disable-pip
 ```
+
+
+### Local Ollama assistant
+
+Run `ollama list` to choose an installed model. Set these in the private `.env`
+used to start the backend, then restart it:
+
+```dotenv
+ASSISTANT_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen3.5:4b-mlx
+ASSISTANT_TIMEOUT_SECONDS=90
+```
+
+Ollama must be running and the model must already be installed. The provider
+retrieves workspace-scoped Neo4j evidence and selects validated source excerpts;
+it does not generate free-form explanations. Missing evidence produces an explicit
+abstention, while model/graph failures produce retryable errors. The placeholder
+remains the default unless `ASSISTANT_PROVIDER=ollama` is set.
+
+`CORTEX_TEST_OLLAMA=1` enables live model tests in
+`tests/test_assistant_pipeline.py`. They use reserved test graph workspaces.
+The chat's **Stop waiting** control cancels the browser request; it does not
+promise immediate cancellation of server-side inference.

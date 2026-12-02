@@ -1,4 +1,6 @@
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -41,6 +43,25 @@ class Settings(BaseSettings):
     # configured. Bound both request frequency and provider latency at the API.
     assistant_rate_limit_per_minute: int = Field(default=20, gt=0, le=600)
     assistant_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    assistant_provider: Literal["placeholder", "ollama"] = "placeholder"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = Field(default="qwen3.5:4b-mlx", min_length=1, max_length=200)
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def validate_ollama_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError("Ollama URL must be an HTTP(S) base URL without credentials, query, or fragment")
+        return value.rstrip("/")
+
+    @field_validator("ollama_model")
+    @classmethod
+    def validate_ollama_model(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Ollama model must not be blank")
+        return value.strip()
+
 
     # Slack app (US-08, T-8.2). A workspace member with sources.write installs
     # Cortex into their Slack team; the exchange returns a bot token scoped to

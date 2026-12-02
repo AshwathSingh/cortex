@@ -1,0 +1,224 @@
+import asyncio
+import json
+import uuid
+
+import httpx
+import pytest
+from neo4j.exceptions import ServiceUnavailable
+from pydantic import ValidationError
+
+from app.api.assistant import get_assistant_provider
+from app.config import Settings, settings
+from app.services.assistant import AssistantMessage, AssistantProviderError, PlaceholderAssistantProvider
+from app.services.assistant_evidence import AssistantEvidence
+from app.services.ollama_assistant import (
+    MAX_CONTEXT_CHARS, MAX_HISTORY_CHARS, NO_EVIDENCE, OllamaAssistantProvider, bounded_evidence, bounded_history, quote_options,
+)
+
+WORKSPACE = uuid.UUID('ccccccc0-0000-4000-8000-00000000c0de')
+EVIDENCE = (AssistantEvidence('E1', 'Issue:42', 'OAuth decision', 'Use PKCE for browser login.'),)
+
+
+class Retriever:
+    def __init__(self, evidence=EVIDENCE):
+        self.evidence = evidence
+        self.calls = []
+
+    def retrieve(self, workspace_id, question):
+        self.calls.append((workspace_id, question))
+        return self.evidence
+
+
+def model_response(**changes):
+    ids = changes.pop('citation_ids', ['E1'])
+    content = {
+        'supporting_evidence': [{'citation_id': key, 'quote': 'Use PKCE for browser login.'} for key in ids],
+    }
+    content.update(changes)
+    return {'done': True, 'message': {'content': json.dumps(content)}}
+
+
+def run(handler, *, retriever=None, question='Why PKCE?', history=()):
+    provider = OllamaAssistantProvider(retriever or Retriever(), base_url='http://localhost:11434',
+        model='llama2:latest', timeout_seconds=30, transport=httpx.MockTransport(handler))
+    return asyncio.run(provider.answer(workspace_id=WORKSPACE, question=question, history=history))
+
+
+def test_ollama_request_and_server_owned_citations():
+    requests = []
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json=model_response(citation_ids=['E1', 'E1']))
+    retriever = Retriever()
+    result = run(handler, retriever=retriever)
+    assert retriever.calls == [(WORKSPACE, 'Why PKCE?')]
+    assert result.citations[0].id == 'E1'
+    assert result.citations[0].node_key == 'Issue:42'
+    assert result.citations[0].label == 'OAuth decision'
+    assert len(result.citations) == 1
+    payload = json.loads(requests[0].content)
+    assert str(requests[0].url) == 'http://localhost:11434/api/chat'
+    assert payload['model'] == 'llama2:latest'
+    assert payload['stream'] is False
+    choices = payload['format']['properties']['supporting_evidence']['items']['anyOf']
+    assert choices[0]['properties']['citation_id']['const'] == 'E1'
+    assert 'Use PKCE for browser login.' in choices[0]['properties']['quote']['enum']
+    assert payload['format']['$defs']['SupportingEvidence']['properties']['citation_id']['enum'] == ['E1']
+    assert 'OAuth decision' in payload['messages'][-1]['content']
+    assert 'Why PKCE?' in payload['messages'][-1]['content']
+    assert payload['think'] is False
+
+
+def test_no_evidence_skips_the_model_entirely():
+    def fail(request):
+        raise AssertionError('No model request expected')
+    result = run(fail, retriever=Retriever(()))
+    assert result.answer == NO_EVIDENCE
+    assert result.citations == ()
+
+
+def test_model_can_abstain_without_returning_its_unverified_text():
+    result = run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[])))
+    assert result.answer == NO_EVIDENCE
+    assert result.citations == ()
+
+
+@pytest.mark.parametrize('changes', [
+    {'citation_ids': ['E99']}, {'answer': 'Invented paraphrase'}, {'supporting_evidence': [{'citation_id': 'E1', 'quote': 42}]}, {'unexpected': 'field'}, {'answer': 'x' * 6001},
+])
+def test_invalid_or_invented_citations_fail_closed(changes):
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(**changes)))
+
+
+@pytest.mark.parametrize('body', [
+    {'done': False, 'message': {'content': '{}'}},
+    {'done': True, 'done_reason': 'length', 'message': {'content': '{}'}},
+    {'done': True, 'message': {'content': 'not JSON'}}, [], {},
+])
+def test_incomplete_and_malformed_responses_are_rejected(body):
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=body))
+
+
+@pytest.mark.parametrize('status', [404, 429, 500, 302])
+def test_model_and_http_failures_are_safe(status):
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(status, text='private upstream details'))
+
+
+def test_timeout_becomes_the_api_timeout_signal():
+    def handler(request):
+        raise httpx.ReadTimeout('upstream secret', request=request)
+    with pytest.raises(TimeoutError):
+        run(handler)
+
+
+def test_oversized_response_is_rejected():
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, content=b'x' * 64_001))
+
+
+def test_graph_outage_is_not_treated_as_missing_evidence():
+    class Unavailable:
+        def retrieve(self, *args):
+            raise ServiceUnavailable('database secret')
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: pytest.fail('Must not reach Ollama'), retriever=Unavailable())
+
+
+def test_follow_up_retrieval_uses_the_previous_user_question():
+    retriever = Retriever()
+    run(lambda request: httpx.Response(200, json=model_response()), retriever=retriever,
+        question='Why?', history=(AssistantMessage('user', 'Explain PKCE'), AssistantMessage('assistant', 'Previous untrusted answer')))
+    assert retriever.calls[0][1] == 'Explain PKCE\nWhy?'
+
+
+def test_history_and_evidence_are_bounded():
+    history = bounded_history(tuple(AssistantMessage('user', 'x' * 1000) for _ in range(20)))
+    assert sum(len(item['content']) for item in history) <= MAX_HISTORY_CHARS
+    items = tuple(AssistantEvidence(f'E{i}', f'Issue:{i}', 'Title', 'x' * 5000) for i in range(1, 5))
+    context = bounded_evidence(items)
+    assert len(json.dumps([item.context() for item in context], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
+    assert len(context) == len(items)
+    assert all(item.content for item in context)
+
+
+def test_provider_configuration_is_opt_in_and_does_not_connect_early(monkeypatch):
+    monkeypatch.setattr(settings, 'assistant_provider', 'placeholder')
+    assert isinstance(get_assistant_provider(), PlaceholderAssistantProvider)
+    monkeypatch.setattr(settings, 'assistant_provider', 'ollama')
+    assert isinstance(get_assistant_provider(), OllamaAssistantProvider)
+
+
+@pytest.mark.parametrize('url', ['file:///tmp/socket', 'http://user:pass@localhost', 'http://localhost?secret=x', 'http://localhost#fragment'])
+def test_ollama_url_configuration_rejects_ambiguous_destinations(url):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, ollama_base_url=url)
+
+
+def test_displayed_answer_contains_only_canonical_source_excerpts():
+    result = run(lambda request: httpx.Response(200, json=model_response()))
+    assert result.answer == 'Source excerpts from indexed records:\n\nOAuth decision\n“Use PKCE for browser login.”'
+    assert result.citations[0].description == 'Use PKCE for browser login.'
+    assert 'The team chose' not in result.answer
+
+
+def test_context_budget_keeps_later_sources_and_handles_json_escaping():
+    items = tuple(AssistantEvidence(f'E{i}', f'Issue:{i}', 'Title', '\n"quoted"\n' * 1000) for i in range(1, 5))
+    result = bounded_evidence(items)
+    assert [item.citation_id for item in result] == ['E1', 'E2', 'E3', 'E4']
+    assert all(item.content for item in result)
+    assert len(json.dumps([item.context() for item in result], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
+
+
+def test_invented_supporting_quote_is_rejected():
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{
+            'citation_id': 'E1', 'quote': 'Use a private owner permission that was never documented.',
+        }])))
+
+
+def test_supporting_quote_accepts_markdown_and_whitespace_differences():
+    result = run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{
+        'citation_id': 'E1', 'quote': 'Use **PKCE** for\n browser login.',
+    }])))
+    assert result.citations[0].node_key == 'Issue:42'
+    assert '“Use PKCE for browser login.”' in result.answer
+    assert '**PKCE**' not in result.answer
+
+
+def test_empty_markdown_is_not_a_supporting_quote():
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{
+            'citation_id': 'E1', 'quote': '**__``**',
+        }])))
+
+
+def test_quote_in_omitted_provider_section_is_not_accepted_from_history():
+    evidence = AssistantEvidence('E1', 'Issue:42', 'Chat setup', 'Slack tokens are encrypted.',
+        source_content='Slack tokens are encrypted. Discord requires Message Content Intent.')
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{
+            'citation_id': 'E1', 'quote': 'Discord requires Message Content Intent.',
+        }])), retriever=Retriever((evidence,)))
+
+
+def test_quote_cannot_splice_separate_filtered_source_passages():
+    evidence = AssistantEvidence('E1', 'Issue:42', 'Chat setup', 'Slack supports channels. Tokens are encrypted.',
+        source_content='Slack supports channels. Discord has different requirements. Tokens are encrypted.')
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{
+            'citation_id': 'E1', 'quote': 'Slack supports channels. Tokens are encrypted.',
+        }])), retriever=Retriever((evidence,)))
+
+
+def test_excerpt_options_preserve_permission_qualifiers_in_long_sentences():
+    sentence = 'The documented removal operation ' + 'requires careful workspace checks ' * 8 + 'and must keep at least one owner.'
+    evidence = AssistantEvidence('E1', 'Issue:42', 'Removal policy', sentence)
+    assert sentence in quote_options(evidence, 'removal')
+
+
+def test_freeform_model_prose_is_not_accepted_in_excerpt_mode():
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response(answer='Slack needs a Discord setting.')))

@@ -1,0 +1,181 @@
+"""Bounded, read-only evidence retrieval for the workspace assistant."""
+
+import re
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from neo4j import Driver, unit_of_work
+
+from app.github.mapper import normalise_workspace_id
+from app.graph.queries import _display_title, _label_predicate, active_edge, node_key
+from app.sources.base import KIND_DISCORD, KIND_GITHUB, KIND_SLACK
+
+MAX_ARTIFACTS = 4
+MAX_CONTENT_CHARS = 1800
+MAX_SOURCE_CHARS = 12_000
+MAX_RELATIONSHIPS = 2
+ARTIFACT_LABELS = ("PullRequest", "Issue", "Document", "DocumentSection", "Message")
+STOP_WORDS = frozenset("a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
+
+SEARCH_EVIDENCE = f"""
+MATCH (n)
+WHERE n.workspace_id = $workspace_id
+  AND any(label IN labels(n) WHERE label IN $labels)
+WITH n, toLower(coalesce(n.title, n.heading, n.filename, '')) AS title,
+     toLower(coalesce(n.body, '')) AS body,
+     toLower(coalesce(n.repo, '')) AS repo
+WITH n, reduce(score = 0, term IN $terms |
+    score + CASE WHEN title CONTAINS term THEN 3 ELSE 0 END
+          + CASE WHEN body CONTAINS term THEN 1 ELSE 0 END
+          + CASE WHEN repo CONTAINS term OR toString(n.number) = term THEN 2 ELSE 0 END) AS score
+WHERE score > 0 OR $overview
+RETURN labels(n) AS labels, score,
+       {{id: n.id, number: n.number, title: n.title, heading: n.heading,
+         filename: n.filename, body: substring(coalesce(n.body, ''), 0, $body_limit)}} AS props
+ORDER BY score DESC, head(labels(n)), n.id
+LIMIT $limit
+"""
+
+RELATED_EVIDENCE = f"""
+MATCH (source)-[r]->(target)
+WHERE source.workspace_id = $workspace_id AND target.workspace_id = $workspace_id
+  AND ({_label_predicate('source')}) AND ({_label_predicate('target')})
+  AND {active_edge('r')}
+  AND (any(label IN labels(source) WHERE label + ':' + toString(source.id) IN $keys)
+       OR any(label IN labels(target) WHERE label + ':' + toString(target.id) IN $keys))
+RETURN labels(source) AS source_labels, source.id AS source_id,
+       labels(target) AS target_labels, target.id AS target_id,
+       substring(coalesce(source.login, source.title, source.heading, source.filename, source.name, toString(source.id)), 0, 120) AS source_title,
+       substring(coalesce(target.login, target.title, target.heading, target.filename, target.name, toString(target.id)), 0, 120) AS target_title,
+       type(r) AS type, r.relationship_type AS relationship_type,
+       substring(coalesce(r.evidence, r.rationale, ''), 0, 160) AS evidence
+ORDER BY head(labels(source)), source.id, head(labels(target)), target.id, type(r)
+LIMIT $limit
+"""
+
+
+@dataclass(frozen=True)
+class AssistantEvidence:
+    citation_id: str
+    node_key: str
+    title: str
+    content: str
+    relationships: tuple[dict[str, str], ...] = ()
+    source_content: str | None = None
+
+    def context(self) -> dict[str, Any]:
+        return {"id": self.citation_id, "node_key": self.node_key, "title": self.title, "content": self.content,
+                "relationships": list(self.relationships)}
+
+
+PROVIDER_NAMES = frozenset((KIND_SLACK, KIND_DISCORD, KIND_GITHUB))
+PROVIDER_PATTERN = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(PROVIDER_NAMES))) + r")\b", re.IGNORECASE)
+
+
+def provider_passages(text: str, terms: list[str]) -> str:
+    """Preserve provider scope in mixed-provider notes, headings, and list items."""
+    requested = set(terms) & PROVIDER_NAMES
+    def mentions(value: str) -> set[str]:
+        return {match.casefold() for match in PROVIDER_PATTERN.findall(value)}
+    if not requested or len(mentions(text)) <= 1:
+        return text
+    blocks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*] |#{1,6} ))", text)
+    heading_scope: set[str] = set()
+    scope: set[str] = set()
+    selected = []
+    for block in blocks:
+        named = mentions(block)
+        if re.match(r"^\s*#{1,6} ", block):
+            heading_scope = named
+            scope = named
+        elif re.match(r"^\s*[-*] ", block):
+            scope = named or heading_scope
+        elif named:
+            scope = named
+        if not scope or scope & requested:
+            selected.append(block)
+    return "\n\n".join(selected)
+
+
+def evidence_excerpt(body: str, terms: list[str]) -> str:
+    """Prefer a passage covering query terms over an unrelated document prefix."""
+    text = re.sub(r"<img\b[^>]*>", "", body, flags=re.IGNORECASE)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = provider_passages(text.replace("\r\n", "\n"), terms).strip()
+    if len(text) <= MAX_CONTENT_CHARS:
+        return text
+    last_start = len(text) - MAX_CONTENT_CHARS
+    starts = {0, last_start}
+    for term in terms:
+        for match in list(re.finditer(re.escape(term), text, re.IGNORECASE))[:32]:
+            start = min(last_start, max(0, match.start() - MAX_CONTENT_CHARS // 3))
+            boundary = text.rfind("\n", max(0, start - 120), start)
+            starts.add(boundary + 1 if boundary >= 0 else start)
+    def score(start: int) -> tuple[int, int]:
+        passage = text[start:start + MAX_CONTENT_CHARS].casefold()
+        return (sum(term in passage for term in terms), -start)
+    start = max(starts, key=score)
+    return text[start:start + MAX_CONTENT_CHARS]
+
+
+def search_terms(question: str) -> list[str]:
+    """Parameter values only: user text never becomes executable Cypher."""
+    tokens = re.findall(r"[\w-]+", question.casefold())
+    return list(dict.fromkeys(token[:80] for token in tokens
+                              if (len(token) >= 3 or token.isdigit()) and token not in STOP_WORDS))[:12]
+
+
+class Neo4jEvidenceRetriever:
+    def __init__(self, driver_factory: Callable[[], Driver]):
+        self.driver_factory = driver_factory
+
+    def retrieve(self, workspace_id: uuid.UUID, question: str) -> tuple[AssistantEvidence, ...]:
+        workspace = normalise_workspace_id(workspace_id)
+        terms = search_terms(question)
+        overview = not terms and bool(re.search(r"\b(summarize|summary|overview)\b", question.casefold()))
+        if not terms and not overview:
+            return ()
+
+        @unit_of_work(timeout=10)
+        def read(tx):
+            nodes = list(tx.run(SEARCH_EVIDENCE, workspace_id=workspace, terms=terms,
+                                overview=overview, labels=list(ARTIFACT_LABELS),
+                                body_limit=MAX_SOURCE_CHARS, limit=MAX_ARTIFACTS))
+            # Keep weak incidental matches from crowding a strong title match.
+            # Overview requests intentionally retain the bounded sample.
+            if nodes and not overview:
+                best_score = max(row.get("score", 1) for row in nodes)
+                nodes = [row for row in nodes if row.get("score", 1) >= best_score / 2]
+            keys = [node_key(row["labels"], row["props"]["id"]) for row in nodes]
+            edges = list(tx.run(RELATED_EVIDENCE, workspace_id=workspace, keys=keys,
+                                limit=MAX_ARTIFACTS * MAX_RELATIONSHIPS * 2)) if keys else []
+            return nodes, edges
+
+        with self.driver_factory().session() as session:
+            nodes, edges = session.execute_read(read)
+        result = []
+        for row in nodes:
+            key = node_key(row["labels"], row["props"]["id"])
+            if len(key) > 1000:
+                continue
+            relationships = []
+            for edge in edges:
+                source = node_key(edge["source_labels"], edge["source_id"])
+                target = node_key(edge["target_labels"], edge["target_id"])
+                if key not in (source, target):
+                    continue
+                relationships.append({"source": source[:1000], "target": target[:1000],
+                                      "source_title": (edge.get("source_title") or source)[:120],
+                                      "target_title": (edge.get("target_title") or target)[:120],
+                                      "type": (edge["relationship_type"] or edge["type"])[:100],
+                                      "evidence": (edge["evidence"] or "")[:160]})
+                if len(relationships) >= MAX_RELATIONSHIPS:
+                    break
+            label = next(label for label in ARTIFACT_LABELS if label in row["labels"])
+            title = _display_title(label, row["props"]) or key
+            result.append(AssistantEvidence(citation_id=f"E{len(result) + 1}", node_key=key,
+                          title=title[:200], content=evidence_excerpt(row["props"].get("body") or "", terms),
+                          relationships=tuple(relationships), source_content=row["props"].get("body") or ""))
+        return tuple(result)
