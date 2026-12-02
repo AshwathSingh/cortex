@@ -309,7 +309,7 @@ def select_jira_projects(
     finally:
         client.close()
     keys = list(dict.fromkeys(body.project_keys))
-    unknown = [k for k in keys if not PROJECT_KEY.match(k) or k not in known]
+    unknown = [k for k in keys if not PROJECT_KEY.fullmatch(k) or k not in known]
     if unknown:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,

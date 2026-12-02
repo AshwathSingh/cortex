@@ -45,9 +45,9 @@ PAGE_SIZE = 100
 #: Hard stop for the search loop (see ``iter_issues``): 100 x 500 = 50k issues.
 MAX_PAGES = 500
 
-#: Jira project keys. Checked before a key is put in JQL, so a key can never
-#: smuggle JQL syntax in.
-PROJECT_KEY = re.compile(r"^[A-Z][A-Z0-9_]{0,254}$")
+#: Jira project keys, matched with ``fullmatch`` (``$`` would let a trailing newline
+#: through). Checked before a key is put in JQL.
+PROJECT_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,254}")
 
 
 def normalize_site_url(raw: str) -> str:
@@ -244,7 +244,7 @@ class JiraClient:
 
 def initial_jql(project_keys: list[str]) -> str:
     """The first-import query. Keys are validated so they cannot alter the JQL."""
-    if not project_keys or not all(PROJECT_KEY.match(k) for k in project_keys):
+    if not project_keys or not all(PROJECT_KEY.fullmatch(k) for k in project_keys):
         raise InvalidSourceRef("Select at least one valid Jira project.")
     quoted = ", ".join(f'"{key}"' for key in project_keys)
     return f"project in ({quoted}) ORDER BY updated ASC"

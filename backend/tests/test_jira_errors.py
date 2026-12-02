@@ -392,3 +392,136 @@ def test_removing_the_jira_source_from_the_sources_page_also_disconnects(editor,
     with sessions() as s:
         conn = s.scalar(select(JiraConnection))
         assert conn.status == "disconnected" and conn.last_sync_cursor is None
+
+
+# --- review fixes ----------------------------------------------------------
+
+
+def test_removing_an_old_sites_leftovers_does_not_disconnect_the_current_site(editor, monkeypatch):
+    client, sessions = editor
+    synced_connection(client, sessions)
+    monkeypatch.setattr(source_removal, "remove_source", lambda *a, **k: None)
+    from app.api.graph import get_neo4j as graph_neo4j
+
+    app.dependency_overrides[graph_neo4j] = lambda: Driver()
+    try:
+        r = client.request(
+            "DELETE", f"/api/workspaces/{WS}/sources",
+            json={"kind": "jira", "external_ref": "https://old.atlassian.net"},
+        )
+    finally:
+        app.dependency_overrides.pop(graph_neo4j, None)
+    assert r.status_code == 204
+    with sessions() as s:
+        conn = s.scalar(select(JiraConnection))
+        assert conn.status == "connected" and conn.last_sync_cursor is not None
+
+
+def test_a_sync_that_finishes_after_a_disconnect_does_not_undo_it(editor):
+    from app.services.jira_connections import (
+        disconnect_jira_keep_data,
+        finish_jira_sync,
+    )
+
+    client, sessions = editor
+    synced_connection(client, sessions)
+    set_connection(sessions, status="error")
+    sync = sessions()
+    row = sync.scalar(select(JiraConnection))  # loaded when the sync began
+    with sessions() as user:  # the user disconnects while it runs
+        disconnect_jira_keep_data(user, uuid.UUID(WS))
+        user.commit()
+    finish_jira_sync(sync, row, datetime.now(timezone.utc))
+    with sessions() as s:
+        conn = s.scalar(select(JiraConnection))
+        assert conn.status == "disconnected" and conn.encrypted_api_token is None
+
+
+def test_a_sync_that_found_nothing_does_not_wake_the_agent(editor, monkeypatch):
+    from app.sources import pipeline
+
+    client, _ = editor
+    woken = []
+    monkeypatch.setattr(pipeline, "emit_artifact_ingested", woken.append)
+    pages = [PAGE, {"issues": [], "isLast": True}]
+    use(jira(pages=pages, projects=PROJECTS), Driver())
+    connect(client, ["KAN"])
+    client.post("/api/ingest/jira", json={"workspace_id": WS})  # imports 1 issue
+    assert len(woken) == 1
+    assert client.post("/api/ingest/jira", json={"workspace_id": WS}).json()["issues"] == 0
+    assert len(woken) == 1  # nothing new, so no workspace-wide agent scan
+
+
+def test_a_project_key_with_a_trailing_newline_is_rejected(editor):
+    from app.jira.client import initial_jql
+    from app.sources.base import InvalidSourceRef
+
+    with pytest.raises(InvalidSourceRef):
+        initial_jql(["KAN\n"])
+    client, _ = editor
+    use(jira(projects={"values": [{"key": "KAN\n", "name": "K"}], "isLast": True}))
+    connect(client)
+    r = client.put(f"/api/workspaces/{WS}/jira/projects", json={"project_keys": ["KAN\n"]})
+    assert r.status_code == 422
+
+
+def test_the_real_loop_ticks_until_stopped(monkeypatch):
+    import threading
+
+    ticks = []
+    monkeypatch.setattr(scheduler, "run_due_syncs", lambda: ticks.append(1) or 0)
+    scheduler._stop.clear()
+    thread = threading.Thread(target=scheduler._loop, args=(0.01,), daemon=True)
+    thread.start()
+    try:
+        deadline = datetime.now() + timedelta(seconds=3)
+        while len(ticks) < 2 and datetime.now() < deadline:
+            threading.Event().wait(0.01)
+        assert len(ticks) >= 2, "the loop never ticked twice"
+    finally:
+        scheduler._stop.set()
+    thread.join(2)
+    assert not thread.is_alive()
+    scheduler._stop.clear()
+
+
+def test_a_failing_tick_does_not_kill_the_loop(monkeypatch):
+    import threading
+
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        return 0
+
+    monkeypatch.setattr(scheduler, "run_due_syncs", flaky)
+    scheduler._stop.clear()
+    thread = threading.Thread(target=scheduler._loop, args=(0.01,), daemon=True)
+    thread.start()
+    try:
+        deadline = datetime.now() + timedelta(seconds=3)
+        while len(calls) < 2 and datetime.now() < deadline:
+            threading.Event().wait(0.01)
+        assert len(calls) >= 2, "one failed tick stopped the schedule"
+    finally:
+        scheduler._stop.set()
+    thread.join(2)
+    scheduler._stop.clear()
+
+
+def test_start_is_idempotent_and_stop_ends_the_thread(monkeypatch):
+    monkeypatch.setattr(scheduler.settings, "jira_sync_interval_minutes", 1)
+    monkeypatch.setattr(scheduler, "_thread", None)
+    scheduler.start_scheduler()
+    try:
+        thread = scheduler._thread
+        assert thread is not None and thread.daemon and thread.name == "jira-sync"
+        scheduler.start_scheduler()
+        assert scheduler._thread is thread
+    finally:
+        scheduler.stop_scheduler()
+    thread.join(2)
+    assert not thread.is_alive() and scheduler._thread is None
+    scheduler._stop.clear()

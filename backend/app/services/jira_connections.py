@@ -94,6 +94,12 @@ def finish_jira_sync(session: Session, row: JiraConnection, started) -> None:
     next one re-reads everything it missed."""
     from datetime import datetime, timezone
 
+    # The row was loaded before the sync began; the user may have disconnected
+    # (or removed the data) since, and that must win.
+    session.refresh(row)
+    if row.status == "disconnected":
+        session.commit()
+        return
     row.last_synced_at = datetime.now(timezone.utc)
     row.last_sync_cursor = started
     row.status = "connected"

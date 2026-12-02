@@ -44,7 +44,8 @@ class JiraAdapter(SourceAdapter):
         self._connection_id = str(connection_id)
         self._project_keys = project_keys
         self._since = since
-        initial_jql(project_keys)  # validate now, before any lease is taken
+        # Built now so a bad selection fails before any lease is taken.
+        self._initial_jql = initial_jql(project_keys)
 
     @property
     def external_ref(self) -> str:
@@ -52,7 +53,7 @@ class JiraAdapter(SourceAdapter):
 
     def fetch(self) -> FetchedSource:
         if self._since is None:
-            jql = initial_jql(self._project_keys)
+            jql = self._initial_jql
         else:
             jql = incremental_jql(
                 self._project_keys, self._since, self._client.user_timezone()
@@ -63,6 +64,7 @@ class JiraAdapter(SourceAdapter):
             display_ref=self.external_ref,
             counts={"issues": len(issues)},
             payloads={"issues": issues},
+            changed=bool(issues),
         )
 
     def write(

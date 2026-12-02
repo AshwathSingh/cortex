@@ -16,15 +16,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base
 from app.db.types import EncryptedString
 
-#: ``status`` values.
-JIRA_STATUSES = (
-    "connected",
-    "syncing",
-    "auth_error",
-    "rate_limited",
-    "error",
-    "disconnected",
-)
+# ``status`` is one of: connected, syncing, auth_error, rate_limited, error,
+# disconnected (``syncing`` is reserved; the sync lease already shows it).
 
 
 class JiraConnection(Base):

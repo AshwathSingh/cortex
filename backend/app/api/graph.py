@@ -441,11 +441,13 @@ def delete_workspace_source(
             get_jira_connection,
         )
 
-        disconnect_jira_keep_data(session, workspace_id)
         row = get_jira_connection(session, workspace_id)
-        if row is not None:
+        # Only when it is the connected site's data that went: removing an old
+        # site's leftovers must not disconnect the current one.
+        if row is not None and row.site_url == body.external_ref:
+            disconnect_jira_keep_data(session, workspace_id)
             row.last_sync_cursor = row.last_synced_at = None
-        session.commit()
+            session.commit()
 
 
 @router.get("/{workspace_id}/sources/channels")
