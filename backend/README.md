@@ -328,3 +328,32 @@ text. The 500-section ceiling now rejects an oversized document with HTTP 422
 before graph writes instead of silently discarding its tail. Existing uploads
 must be reuploaded from the original file to benefit; raw upload bytes are not
 retained. Scanned PDFs still require OCR outside this pipeline.
+
+
+### Local startup with Infisical
+
+Use an authenticated personal Infisical login and wrap the local launcher:
+
+```sh
+# From backend/, with the backend virtual environment activated:
+infisical run --projectId=YOUR_PROJECT_ID --env=dev --path=/ -- \
+  python -m scripts.run_local --env-file /path/to/local/.env -- \
+  --reload --host 127.0.0.1 --port 8000
+```
+
+The root `npm run dev:watch` uses the same launcher. It can also be wrapped in
+`infisical run`; set `CORTEX_ENV_FILE` and, for a worktree reusing a virtualenv,
+`CORTEX_BACKEND_PYTHON` as appropriate. Stop an existing backend first: the
+watchdog deliberately leaves an already-running healthy service untouched.
+
+The explicit local file wins for `DATABASE_URL`, `NEO4J_URI`, `NEO4J_USER`,
+`NEO4J_PASSWORD`, `TOKEN_ENCRYPTION_KEY`, `TOKEN_ENCRYPTION_PREVIOUS_KEYS`,
+`SECURE_COOKIES`, and `SESSION_TTL_DAYS`. Injected external-service credentials
+(including a personal `JEV_API_KEY` override) take precedence over local fallback
+values. This avoids using remote database settings or a different encryption key
+against local stored records. Values are not printed or exported to another file.
+Use the normal deployment entry point for deployed environments.
+
+The connection summary's `enabled` flag confirms key configuration, not remote
+credential validity. Startup does not initiate a connection sweep; ingestion and
+the retry endpoint can invoke paid Jev inference.
