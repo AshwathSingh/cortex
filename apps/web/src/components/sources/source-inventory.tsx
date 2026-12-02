@@ -20,7 +20,7 @@ import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { PageHeader, PageShell } from "@/components/ui/page-layout";
 import { useWorkspace } from "@/components/workspaces/workspace-context";
 import { ApiError, apiRequest } from "@/lib/api";
-import type { IngestResult, WorkspaceSource } from "@/lib/api-types";
+import type { IngestResult, SourceKind, SourceSyncStatus, WorkspaceSource } from "@/lib/api-types";
 import { routes } from "@/lib/routes";
 import { githubUrl, isChatKind, sourceKindMeta } from "@/lib/source-kinds";
 import { useSourceFailures } from "@/lib/use-source-failures";
@@ -139,6 +139,9 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
   const removalTrigger = useRef<HTMLButtonElement | null>(null);
   const noticeRef = useRef<HTMLParagraphElement | null>(null);
   const inventoryHeading = useRef<HTMLHeadingElement | null>(null);
+  const [search, setSearch] = useState("");
+  const [provider, setProvider] = useState<SourceKind | "all">("all");
+  const [status, setStatus] = useState<SourceSyncStatus | "all">("all");
   const [syncError, setSyncError] = useState<string | null>(null);
   const resyncControllerRef = useRef<AbortController | null>(null);
   // T-12.2: the same list the workspace banner counts, so the two cannot
@@ -187,6 +190,29 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
 
   const sources = state.kind === "ready" ? state.sources : [];
   const canAddSources = canManageSources(workspace?.permissions);
+  const statusRank = { FAILED: 0, PENDING: 1, SUCCESS: 2 };
+  const effectiveStatus = (source: WorkspaceSource) =>
+    syncingRepo === source.repo ? "PENDING" : source.status;
+  const query = search.trim().toLocaleLowerCase();
+  const visibleSources = sources
+    .filter((source) => {
+      const meta = sourceKindMeta(source.kind);
+      return (provider === "all" || source.kind === provider)
+        && (status === "all" || effectiveStatus(source) === status)
+        && `${meta.title(source)} ${meta.noun}`.toLocaleLowerCase().includes(query);
+    })
+    .sort((left, right) =>
+      statusRank[effectiveStatus(left)] - statusRank[effectiveStatus(right)]
+      || sourceKindMeta(left.kind).title(left).localeCompare(sourceKindMeta(right.kind).title(right)),
+    );
+  const hasFilters = Boolean(query) || provider !== "all" || status !== "all";
+
+  function clearFilters() {
+    setSearch("");
+    setProvider("all");
+    setStatus("all");
+  }
+
   const indexedItems = sources.reduce(
     (total, source) => total + source.total_items,
     0,
@@ -353,7 +379,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
       ) : null}
 
       {state.kind === "ready" && !isWorkspaceLoading && sources.length > 0 ? (
-        <section aria-labelledby="indexed-sources-heading" className="mt-12">
+        <section aria-labelledby="indexed-sources-heading" className="mt-8">
           <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/30 pb-4">
             <div>
               <h2
@@ -371,10 +397,59 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
             </div>
           </div>
 
+          <div className="grid gap-3 py-4 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
+            <label className="min-w-0">
+              <span className="sr-only">Search sources</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search sources…"
+                className="min-h-11 w-full rounded-lg border border-border/30 bg-surface/35 px-3 text-sm text-foreground placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-accent-bright"
+              />
+            </label>
+            <label>
+              <span className="sr-only">Source provider</span>
+              <select
+                value={provider}
+                onChange={(event) => setProvider(event.target.value as SourceKind | "all")}
+                className="min-h-11 w-full rounded-lg border border-border/30 bg-background px-3 text-sm text-muted focus-visible:outline-2 focus-visible:outline-accent-bright"
+              >
+                <option value="all">All providers</option>
+                <option value="github">GitHub</option>
+                <option value="upload">Documents</option>
+                <option value="slack">Slack</option>
+                <option value="discord">Discord</option>
+              </select>
+            </label>
+            <label>
+              <span className="sr-only">Source status</span>
+              <select
+                value={status}
+                onChange={(event) => setStatus(event.target.value as SourceSyncStatus | "all")}
+                className="min-h-11 w-full rounded-lg border border-border/30 bg-background px-3 text-sm text-muted focus-visible:outline-2 focus-visible:outline-accent-bright"
+              >
+                <option value="all">All statuses</option>
+                <option value="FAILED">Needs attention</option>
+                <option value="PENDING">Syncing</option>
+                <option value="SUCCESS">Connected</option>
+              </select>
+            </label>
+          </div>
+          {hasFilters ? (
+            <div className="flex items-center justify-between gap-3 pb-3 text-xs text-muted">
+              <p role="status">Showing {visibleSources.length} of {itemLabel(sources.length, "source")}</p>
+              <button type="button" onClick={clearFilters} className="min-h-11 px-2 text-accent-bright hover:text-foreground">
+                Clear filters
+              </button>
+            </div>
+          ) : null}
           <FeedbackAlert message={syncError} />
-
-          <ul className="divide-y divide-border/20">
-            {sources.map((source) => {
+          {visibleSources.length === 0 ? (
+            <p className="py-8 text-sm text-muted">No sources match these filters.</p>
+          ) : null}
+          <ul aria-label="Indexed sources" className="divide-y divide-border/20">
+            {visibleSources.map((source) => {
               const isResyncing = syncingRepo === source.repo;
               const meta = sourceKindMeta(source.kind);
               const title = meta.title(source);
@@ -382,10 +457,10 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
               return (
                 <li
                   key={`${source.kind}:${source.repo}`}
-                  className="grid gap-5 py-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
+                  className="grid gap-3 py-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
                 >
-                  <div className="flex min-w-0 items-center gap-4">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border/30 bg-surface-raised text-muted">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid size-8 shrink-0 place-items-center text-subtle">
                       {sourceIcon(source.kind)}
                     </span>
                     <div className="min-w-0">

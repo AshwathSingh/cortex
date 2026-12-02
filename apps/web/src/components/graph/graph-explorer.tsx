@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { subscribeSourceRemovals } from "@/lib/workspace-data-events";
 import { GraphSyncStatus } from "@/components/graph/graph-sync-status";
 import { GraphView } from "@/components/graph/graph-view";
+import { PageHeader } from "@/components/ui/page-layout";
 import { useWorkspace } from "@/components/workspaces/workspace-context";
 
 export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
@@ -21,28 +22,20 @@ export function GraphExplorer({ workspaceId }: { workspaceId: string }) {
       aria-labelledby="graph-title"
       className="flex h-[calc(100dvh-var(--cortex-mobile-header-height))] min-h-[36rem] flex-col overflow-hidden lg:h-dvh lg:min-h-[42rem]"
     >
-      <header className="flex flex-col items-start justify-between gap-4 border-b sm:flex-row sm:items-end sm:gap-8 border-[var(--cortex-graph-divider)] px-7 py-5">
-        <div>
-          <p className="text-[0.65rem] font-semibold uppercase tracking-[0.2em] text-subtle">
-            Workspace map
-          </p>
-          <h1
-            id="graph-title"
-            className="mt-1.5 text-2xl font-semibold tracking-[-0.035em] text-foreground"
-          >
-            Graph
-          </h1>
-        </div>
-        <div className="flex flex-col items-start gap-2 pb-1 sm:items-end">
-          <p className="text-sm text-muted">
-            Explore the people and work connected in this workspace.
-          </p>
-          <GraphSyncStatus
-            workspaceId={workspaceId}
-            onGraphChanged={() => setGraphVersion((version) => version + 1)}
-          />
-        </div>
-      </header>
+      <div className="shrink-0 border-b border-[var(--cortex-graph-divider)] px-[var(--cortex-page-gutter)] py-6 sm:py-8">
+        <PageHeader
+          headingId="graph-title"
+          eyebrow="Workspace map"
+          title="Graph"
+          description="Explore the people and work connected in this workspace."
+          action={
+            <GraphSyncStatus
+              workspaceId={workspaceId}
+              onGraphChanged={() => setGraphVersion((version) => version + 1)}
+            />
+          }
+        />
+      </div>
 
       <GraphView
         workspaceId={workspaceId}
