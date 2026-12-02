@@ -1,8 +1,5 @@
-import Link from "next/link";
-
 import { CortexMark } from "@/components/brand/cortex-mark";
 import type { AssistantCitation } from "@/lib/assistant-client";
-import { routes } from "@/lib/routes";
 
 import type { AssistantTurn } from "./assistant-conversation-context";
 
@@ -40,20 +37,14 @@ function initialsFor(label: string) {
   return initials || "Y";
 }
 
-function citationHref(workspaceId: string, reference: AssistantCitation) {
-  if (reference.kind === "graph" && reference.node_key) {
-    return `${routes.workspace.graph(workspaceId)}?${new URLSearchParams({ node: reference.node_key })}`;
-  }
-  return reference.kind === "graph" ? routes.workspace.graph(workspaceId) : routes.workspace.sources(workspaceId);
-}
-
 export function AssistantConversationTurn({
   turn,
   turnIndex,
-  workspaceId,
   userLabel,
   isCopied,
   isLatest = true,
+  selectedReferenceId,
+  onInspectReference,
   onCopy,
   onRetry,
   onSelectSuggestion,
@@ -61,17 +52,18 @@ export function AssistantConversationTurn({
 }: {
   turn: AssistantTurn;
   turnIndex: number;
-  workspaceId: string;
   userLabel: string;
   isCopied: boolean;
   isLatest?: boolean;
+  selectedReferenceId?: string;
+  onInspectReference: (reference: AssistantCitation, trigger: HTMLButtonElement) => void;
   onCopy: () => void;
   onRetry: () => void;
   onSelectSuggestion: (suggestion: string) => void;
   onFocusComposer: () => void;
 }) {
   return (
-    <article aria-label={`Conversation turn ${turnIndex + 1}`}>
+    <article id={`assistant-turn-${turn.id}`} aria-label={`Conversation turn ${turnIndex + 1}`} tabIndex={-1} className="scroll-mt-4 focus-visible:outline-2 focus-visible:outline-accent-bright">
       <section aria-label="Your message" className="grid grid-cols-[2rem_minmax(0,1fr)] gap-3">
         <span aria-hidden="true" className="grid size-8 place-items-center rounded-lg border border-border/25 bg-surface/55 font-mono text-[0.625rem] font-semibold text-muted">
           {initialsFor(userLabel)}
@@ -81,7 +73,7 @@ export function AssistantConversationTurn({
             {userLabel}
             {userLabel !== "You" ? <span className="ml-2 text-xs font-normal text-subtle">You</span> : null}
           </p>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-foreground">{turn.question}</p>
+          <p className="mt-1 break-words whitespace-pre-wrap text-sm leading-7 text-foreground">{turn.question}</p>
         </div>
       </section>
 
@@ -117,18 +109,25 @@ export function AssistantConversationTurn({
 
           {turn.status === "complete" ? (
             <>
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-7 text-muted">{turn.answer}</p>
+              <p className="mt-3 break-words whitespace-pre-wrap text-sm leading-7 text-muted">{turn.answer}</p>
 
               {turn.references.length > 0 ? (
                 <nav aria-label={`References for question ${turnIndex + 1}`} className="mt-4">
                   <h4 className="text-xs font-medium text-subtle">Supporting evidence</h4>
-                  <ol className="mt-2 space-y-2">
-                    {turn.references.map((reference) => (
-                      <li key={`${reference.kind}:${reference.id}`} className="border-l border-border/30 pl-3">
-                        <Link href={citationHref(workspaceId, reference)} aria-label={reference.label} className="inline-flex min-h-9 items-center gap-2 text-xs font-medium text-muted hover:text-foreground">
-                          {reference.label}<span aria-hidden="true" className="text-subtle">↗</span>
-                        </Link>
-                        <p className="break-words pb-2 text-xs leading-5 text-subtle">{reference.description}</p>
+                  <ol className="mt-2 flex flex-wrap gap-2">
+                    {turn.references.map((reference, index) => (
+                      <li key={`${reference.kind}:${reference.id}`} className="min-w-0 max-w-full">
+                        <button
+                          type="button"
+                          aria-label={`Inspect ${reference.label}`}
+                          aria-controls="assistant-evidence-panel"
+                          aria-expanded={selectedReferenceId === reference.id}
+                          onClick={(event) => onInspectReference(reference, event.currentTarget)}
+                          className="inline-flex min-h-11 max-w-full sm:min-h-9 items-center gap-2 rounded-md border border-border/25 px-2.5 text-xs text-muted transition-colors hover:bg-surface/50 hover:text-foreground aria-expanded:border-border/60 aria-expanded:bg-surface/50"
+                        >
+                          <span aria-hidden="true" className="font-mono text-subtle">{index + 1}</span>
+                          <span className="truncate">{reference.label}</span>
+                        </button>
                       </li>
                     ))}
                   </ol>

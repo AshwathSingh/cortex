@@ -153,7 +153,7 @@ sequenceDiagram
 
 ## The Graph-Aware Assistant
 
-The opt-in local assistant retrieves bounded, workspace-scoped evidence from Neo4j and asks Ollama to select relevant source quotations. The server validates selected IDs and quotations and displays the original excerpts with links to their graph artifacts. It abstains when no relevant evidence is retrieved. This is source-excerpt selection, not free-form synthesis; relevance can still be incomplete.
+The opt-in local assistant retrieves bounded, workspace-scoped evidence from Neo4j and asks Ollama to select relevant source quotations. The server validates selected IDs and quotations and displays the original excerpts with links to their graph artifacts. It abstains when no relevant evidence is retrieved. This is source-excerpt selection, not free-form synthesis; relevance can still be incomplete. Retrieval uses two fixed Cypher queries: keyword-ranked search for up to four artifacts, followed by bounded one-hop relationship metadata. It does not expand neighboring artifact bodies or perform multi-hop investigation, and responses do not include a retrieval-path trace.
 
 ```mermaid
 sequenceDiagram
