@@ -188,11 +188,10 @@ describe("suggestion review workflow", () => {
     expect(within(screen.getByLabelText('Selected relationship')).getByText('Retry limits')).toBeInTheDocument();
   });
 
-  it("opens a focused dialog with the queue and rationale collapsed", async () => {
+  it("opens a focused panel with the queue and rationale collapsed", async () => {
     mockFetch();render(<SuggestedConnections {...props} />);
-    const dialog=await screen.findByRole('dialog',{name:'Suggested connections'});
-    expect(dialog).toHaveAttribute('open');
-    expect(dialog).toHaveAttribute('aria-modal','true');
+    await screen.findByRole('complementary',{name:'Suggested connections'});
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await screen.findByLabelText('Selected relationship');
     expect(screen.queryByRole('navigation',{name:'Suggestions awaiting review'})).not.toBeInTheDocument();
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
@@ -211,12 +210,22 @@ describe("suggestion review workflow", () => {
     expect(full).toBeVisible();
   });
 
-  it("handles native modal cancellation without taking a decision", async () => {
+  it("closes review with Escape without taking a decision", async () => {
     const fetch=mockFetch();const onClose=vi.fn();
     render(<SuggestedConnections {...props} onClose={onClose} />);
-    fireEvent(await screen.findByRole('dialog',{name:'Suggested connections'}),new Event('cancel',{cancelable:true}));
+    fireEvent.keyDown(await screen.findByRole('complementary',{name:'Suggested connections'}),{key:'Escape'});
     expect(onClose).toHaveBeenCalledOnce();
     expect(fetch.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
+  });
+
+  it("reports the selected preview and clears it when review closes", async () => {
+    const user=userEvent.setup();mockFetch();const onPreviewChange=vi.fn();
+    const view=render(<SuggestedConnections {...props} onPreviewChange={onPreviewChange} />);
+    await waitFor(()=>expect(onPreviewChange).toHaveBeenLastCalledWith(items[0]));
+    await user.click(screen.getByRole('button',{name:'Next suggestion'}));
+    await waitFor(()=>expect(onPreviewChange).toHaveBeenLastCalledWith(items[1]));
+    view.unmount();
+    expect(onPreviewChange).toHaveBeenLastCalledWith(null);
   });
 
 });

@@ -32,12 +32,12 @@ function ArtifactPreview({ workspaceId, artifact, position }: {
   const content = state?.content?.replace(/\s+/g, " ").trim() ?? "";
   return <section aria-label={`${position} artifact`} className="min-w-0 rounded-lg border border-border/30 bg-surface/15 p-4 sm:p-5">
     <p className="text-[11px] text-subtle">{position} · {kind(artifact.type)}</p>
-    <p title={artifact.title} className="mt-2 line-clamp-3 break-words text-base font-medium leading-6 text-foreground [overflow-wrap:anywhere]">{artifact.title}</p>
+    <p title={artifact.title} className="mt-2 line-clamp-2 break-words text-sm font-medium leading-6 text-foreground [overflow-wrap:anywhere]">{artifact.title}</p>
     {state === null ? <p className="mt-4 text-sm text-subtle">Loading source text…</p>
       : state.failed ? <div className="mt-4 text-xs text-subtle"><p>Source text unavailable. Review the original before deciding.</p><button type="button" aria-label={`Retry source text for ${position.toLowerCase()}`} onClick={() => { setState(null); setAttempt((value) => value + 1); }} className="mt-1 min-h-9 text-muted underline hover:text-foreground">Retry source text</button></div>
       : content ? <>
-        <p className="mt-4 break-words text-sm leading-6 text-muted">{content.slice(0, 240)}{content.length > 240 ? "…" : ""}</p>
-        {content.length > 240 ? <details className="mt-3 text-xs text-muted" data-source-excerpt>
+        <p className="mt-4 break-words text-sm leading-6 text-muted">{content.slice(0, 160)}{content.length > 160 ? "…" : ""}</p>
+        {content.length > 160 ? <details className="mt-3 text-xs text-muted" data-source-excerpt>
           <summary className="min-h-9 cursor-pointer py-2 text-subtle hover:text-foreground">Read more source text</summary>
           <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{state.content?.slice(0, 3000)}{(state.content?.length ?? 0) > 3000 ? "…" : ""}</p>
         </details> : null}
@@ -55,13 +55,14 @@ type Props = {
   version: number;
   onChanged: () => void;
   onClose: () => void;
+  onPreviewChange?: (item: ConnectionSuggestion | null) => void;
 };
 
 export function SuggestedConnections(props: Props) {
   return <SuggestionReview key={props.workspaceId} {...props} />;
 }
 
-function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }: Props) {
+function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose, onPreviewChange }: Props) {
   const [items, setItems] = useState<ConnectionSuggestion[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -74,18 +75,14 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }:
   const [type, setType] = useState("all");
   const [notice, setNotice] = useState("");
   const [retry, setRetry] = useState(0);
-  const root = useRef<HTMLDialogElement>(null);
+  const root = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
   const reviewed = useRef(new Set<string>());
   const actionController = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    const dialog = root.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    heading.current?.focus();
-    return () => { actionController.current?.abort(); if (dialog?.open) dialog.close(); };
-  }, []);
+  useEffect(() => { heading.current?.focus(); return () => actionController.current?.abort(); }, []);
+  useEffect(() => () => onPreviewChange?.(null), [onPreviewChange]);
   useEffect(() => { if (showQueue) searchInput.current?.focus(); }, [showQueue]);
   useEffect(() => {
     const controller = new AbortController();
@@ -101,6 +98,7 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }:
   const visible = (items ?? []).filter((item) => (type === "all" || item.relationship_type === type)
     && `${item.source.title} ${item.target.title} ${label(item.relationship_type)}`.toLocaleLowerCase().includes(query));
   const selected = visible.find((item) => item.id === selectedId) ?? visible[0];
+  useEffect(() => { onPreviewChange?.(selected ?? null); }, [selected, onPreviewChange]);
   const index = selected ? visible.indexOf(selected) : -1;
   const types = Array.from(new Set([...(items ?? []).map((item) => item.relationship_type), ...(type !== "all" ? [type] : [])])).sort();
 
@@ -114,7 +112,7 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }:
     } else heading.current?.focus();
   }
 
-  function closeReview() { root.current?.close(); onClose(); }
+  function closeReview() { onClose(); }
 
   function handleKeys(event: KeyboardEvent<HTMLElement>) {
     if (event.defaultPrevented) return;
@@ -158,9 +156,8 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }:
     }
   }
 
-  return <dialog id="suggested-connections-panel" ref={root} aria-label="Suggested connections" aria-modal="true"
-    onCancel={(event) => { event.preventDefault(); closeReview(); }} onKeyDown={handleKeys}
-    className="fixed inset-0 m-auto h-[min(46rem,calc(100dvh-2rem))] max-h-[calc(100dvh-2rem)] w-[min(60rem,calc(100vw-2rem))] max-w-none overflow-hidden rounded-xl border border-border/40 bg-background p-0 text-foreground shadow-2xl backdrop:bg-background/95 backdrop:backdrop-blur-sm open:flex open:flex-col">
+  return <aside id="suggested-connections-panel" ref={root} aria-label="Suggested connections" onKeyDown={handleKeys}
+    className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
     <header className="flex shrink-0 items-center justify-between gap-3 border-b border-border/25 px-5 py-3 sm:px-7">
       <div>
         <h2 ref={heading} tabIndex={-1} className="text-sm font-medium text-foreground outline-none">Suggested connections</h2>
@@ -199,7 +196,7 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }:
           <div className="flex gap-1"><button type="button" aria-label="Previous suggestion" disabled={index === 0} onClick={() => move(index - 1)} className="min-h-9 rounded-md px-2 text-xs text-muted hover:bg-surface/50 disabled:opacity-30">← Previous</button><button type="button" aria-label="Next suggestion" disabled={index === visible.length - 1} onClick={() => move(index + 1)} className="min-h-9 rounded-md px-2 text-xs text-muted hover:bg-surface/50 disabled:opacity-30">Next →</button></div>
         </div>
         <p className="mb-5 text-center text-sm text-muted"><span className="font-medium text-foreground">Source</span> <span aria-hidden="true">→</span> {label(selected.relationship_type)} <span aria-hidden="true">→</span> <span className="font-medium text-foreground">Target</span></p>
-        <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:gap-5">
+        <div className="grid items-start gap-3 sm:gap-4">
           <ArtifactPreview key={`${workspaceId}:${selected.source.key}`} workspaceId={workspaceId} artifact={selected.source} position="Source" />
           <ArtifactPreview key={`${workspaceId}:${selected.target.key}`} workspaceId={workspaceId} artifact={selected.target} position="Target" />
         </div>
@@ -210,12 +207,12 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose }:
         </details>
       </section>
       <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border/25 px-5 py-3 sm:px-7">
-        <span className="text-[11px] text-subtle">J / K to navigate · Esc to return to graph</span>
+        <span className="text-[11px] text-subtle">J / K to navigate · Esc to close review</span>
         {canEdit ? <div className="ml-auto flex items-center gap-2">
           <button type="button" disabled={busy !== null} onClick={() => void review("reject")} className="min-h-11 rounded-md px-4 text-sm text-muted hover:bg-surface/60 hover:text-foreground disabled:opacity-40 sm:min-h-9">{busy === "reject" ? "Rejecting…" : "Reject"}</button>
           <button type="button" disabled={busy !== null} onClick={() => void review("approve")} className="min-h-11 rounded-md bg-accent px-5 text-sm font-medium text-white hover:bg-accent-bright disabled:opacity-40 sm:min-h-9">{busy === "approve" ? "Approving…" : "Approve"}</button>
         </div> : <p className="text-xs text-subtle">You can inspect suggestions. You do not have permission to approve or reject them.</p>}
       </footer>
     </> : <div className="flex min-h-0 flex-1 items-center justify-center px-5 py-8 text-sm text-muted">{items === null ? error ? "Suggestions could not be loaded." : "Loading suggestions…" : items.length === 0 ? "No connections are waiting for review." : "No suggestions match these filters."}</div>}
-  </dialog>;
+  </aside>;
 }

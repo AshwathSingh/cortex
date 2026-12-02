@@ -16,16 +16,21 @@ vi.mock("@/components/graph/graph-canvas", () => ({
     nodes,
     edges,
     highlightedNodeKeys,
+    connectionPreview,
+    hideAgentEdges,
     onSelectionChange,
   }: {
     nodes: GraphNode[];
     edges: GraphEdge[];
     highlightedNodeKeys?: string[];
+    connectionPreview?: { source: string; target: string; relationshipType: string } | null;
+    hideAgentEdges?: boolean;
     onSelectionChange: (selection: unknown) => void;
   }) => (
     <div>
       <output data-testid="visible-node-keys">{nodes.map((item) => item.key).join(",")}</output>
-      <output data-testid="visible-edge-count">{edges.length}</output>
+      <output data-testid="visible-edge-count">{edges.filter((edge)=>!hideAgentEdges || (edge.origin!=="agent" && edge.type!=="AGENT_RELATIONSHIP")).length}</output>
+      <output data-testid="connection-preview">{connectionPreview ? `${connectionPreview.source}|${connectionPreview.target}|${connectionPreview.relationshipType}` : ""}</output>
       <output data-testid="highlighted-node-keys">{highlightedNodeKeys?.join(",") ?? ""}</output>
       <button onClick={() => onSelectionChange({ kind: "node", key: "PullRequest:20" })}>Select node</button>
       <button onClick={() => onSelectionChange({ kind: "node", key: "Issue:30" })}>Select issue</button>
@@ -558,23 +563,31 @@ it("opens a citation's details even when that artifact is outside the bulk graph
 });
 
 
-it("keeps the canvas mounted while reviewing suggestions and restores the graph trigger", async () => {
+it("keeps pending suggestions accessible with the agent paused and preserves the canvas during review", async () => {
   const user=userEvent.setup();
   vi.stubGlobal('fetch',vi.fn((input:RequestInfo | URL)=>{
     const url=new URL(String(input),'http://localhost').pathname;
-    if(url.endsWith('/connections/summary'))return Promise.resolve(jsonResponse({enabled:true,pending_review:1,analysis:{done:1}}));
+    if(url.endsWith('/connections/summary'))return Promise.resolve(jsonResponse({enabled:false,pending_review:1,analysis:{done:1}}));
     if(url.endsWith('/connections/suggestions'))return Promise.resolve(jsonResponse([{id:'e1',relationship_type:'IMPLEMENTS',confidence:.6,evidence:'Related requirements',created_at:null,source:{key:node.key,type:node.type,title:node.title,url:null},target:{key:'Issue:30',type:'Issue',title:'Requirements',url:null}}]));
-    if(url.endsWith('/graph'))return Promise.resolve(jsonResponse(graph));
+    if(url.endsWith('/graph'))return Promise.resolve(jsonResponse({...graph, edges:[...graph.edges,{source:node.key,target:'Author:1',type:'AGENT_RELATIONSHIP',origin:'agent'}]}));
     return Promise.resolve(jsonResponse(nodeDetails));
   }));
   render(<GraphView workspaceId={WORKSPACE_ID} />);
   const canvas=await screen.findByTestId('visible-node-keys');
   const trigger=await screen.findByRole('button',{name:/Suggested connections/});
+  expect(screen.getByTestId('visible-edge-count')).toHaveTextContent('1');
+  await user.click(screen.getByRole('button',{name:'Show detected links'}));
+  expect(screen.getByTestId('visible-edge-count')).toHaveTextContent('2');
   await user.click(trigger);
-  expect(await screen.findByRole('dialog',{name:'Suggested connections'})).toHaveAttribute('open');
+  await screen.findByRole('complementary',{name:'Suggested connections'});
+  await waitFor(()=>expect(screen.getByTestId('connection-preview')).toHaveTextContent(`${node.key}|Issue:30|IMPLEMENTS`));
+  expect(screen.getByTestId('visible-edge-count')).toHaveTextContent('1');
+  expect(screen.getByTestId('visible-node-keys')).toHaveTextContent('Issue:30');
   expect(screen.getByTestId('visible-node-keys')).toBe(canvas);
   await user.click(screen.getByRole('button',{name:'Close suggested connections'}));
-  expect(screen.queryByRole('dialog',{name:'Suggested connections'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('complementary',{name:'Suggested connections'})).not.toBeInTheDocument();
+  expect(screen.getByTestId('connection-preview')).toBeEmptyDOMElement();
+  expect(screen.getByTestId('visible-edge-count')).toHaveTextContent('2');
   expect(screen.getByTestId('visible-node-keys')).toBe(canvas);
   expect(trigger).toHaveFocus();
 });
