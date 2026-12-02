@@ -164,6 +164,44 @@ def search_terms(question: str) -> list[str]:
                               if (len(token) >= 3 or token.isdigit()) and token not in STOP_WORDS))[:12]
 
 
+def select_graph_evidence(candidates: list[dict], terms: list[str], limit: int) -> list[dict]:
+    """Bounded evidence diversity; graph depth alone is not relevance.
+
+    Reserve a small share for two-hop paths only when every edge has a
+    meaningful relationship type. Generic association/containment paths compete
+    normally and never acquire relevance simply by being two hops away.
+    """
+    if limit <= 0:
+        return []
+    semantic = {"IMPLEMENTS", "DEPENDS_ON", "DECIDED_IN", "REFERENCES", "REPLY_TO"}
+    def rank(row):
+        props = row["props"]
+        title = str(props.get("title") or props.get("heading") or props.get("filename") or "").casefold()
+        body = (props.get("body") or "").casefold()
+        overlap = sum(3 * (term in title) + (term in body) for term in terms)
+        specific = sum(edge["type"] in semantic for edge in row["path"]) / len(row["path"])
+        return (-overlap, -specific, len(row["path"]),
+                node_key(row["labels"], props["id"]),
+                tuple((edge["source"], edge["target"], edge["type"], edge["evidence"]) for edge in row["path"]))
+    chosen = []
+    used = set()
+    counts = {}
+    def take(pool, count):
+        for _ in range(count):
+            available = [row for row in pool if node_key(row["labels"], row["props"]["id"]) not in used]
+            if not available:
+                break
+            row = min(available, key=lambda item: (counts.get(item["seed"], 0), rank(item), item["seed"]))
+            chosen.append(row)
+            used.add(node_key(row["labels"], row["props"]["id"]))
+            counts[row["seed"]] = counts.get(row["seed"], 0) + 1
+    meaningful_two_hops = [row for row in candidates if len(row["path"]) == 2
+                          and all(edge["type"] in semantic for edge in row["path"])]
+    take(meaningful_two_hops, min(len(meaningful_two_hops), max(1, limit // 3)))
+    take(candidates, limit - len(chosen))
+    return chosen
+
+
 class Neo4jEvidenceRetriever:
     def __init__(self, driver_factory: Callable[[], Driver], *, expand_graph: bool = True):
         self.driver_factory = driver_factory
@@ -194,21 +232,23 @@ class Neo4jEvidenceRetriever:
             # Preserve lexical seeds; graph discoveries occupy their own slots.
             # Paths are discovery provenance, never substitutes for source text.
             if self.expand_graph and not overview:
-                seen = set(keys)
-                frontier = [(key, (), "") for key in keys]
-                expansions = []
-                for _ in range(MAX_HOPS):
-                    following = []
-                    for key, path, previous_type in frontier:
+                # Gather before choosing: an early high-degree seed must not
+                # consume the evidence budget before later seeds are visited.
+                seen = {(seed, seed) for seed in keys}
+                frontier = [(seed, seed, (), "") for seed in keys]
+                candidates = []
+                for depth in range(MAX_HOPS):
+                    following = {seed: [] for seed in keys}
+                    for seed, key, path, previous_type in frontier:
                         neighbors = tx.run(EXPAND_EVIDENCE, workspace_id=workspace,
                                            key=key, previous_type=previous_type, terms=terms,
                                            labels=list(ARTIFACT_LABELS),
                                            body_limit=MAX_SOURCE_CHARS, limit=MAX_NEIGHBORS)
                         for row in neighbors:
                             neighbor_key = node_key(row["labels"], row["props"]["id"])
-                            if neighbor_key in seen or len(neighbor_key) > 1000:
+                            if neighbor_key in keys or (seed, neighbor_key) in seen or len(neighbor_key) > 1000:
                                 continue
-                            seen.add(neighbor_key)
+                            seen.add((seed, neighbor_key))
                             edge_type = row["edge_type"]
                             edge = {
                                 "source": node_key(row["source_labels"], row["source_id"]),
@@ -221,18 +261,21 @@ class Neo4jEvidenceRetriever:
                                 "confidence": row["confidence"] or "",
                             }
                             next_path = (*path, edge)
+                            candidate = {**dict(row), "path": next_path, "seed": seed}
                             if (row["props"].get("body") or "").strip():
-                                expansions.append({**dict(row), "path": next_path})
-                            if len(following) < MAX_NEIGHBORS:
-                                following.append((neighbor_key, next_path, edge_type))
-                            if len(expansions) >= MAX_GRAPH_EVIDENCE - len(nodes):
-                                break
-                        if len(expansions) >= MAX_GRAPH_EVIDENCE - len(nodes):
-                            break
-                    frontier = following
-                    if not frontier or len(expansions) >= MAX_GRAPH_EVIDENCE - len(nodes):
+                                candidates.append(candidate)
+                            following[seed].append((seed, neighbor_key, next_path, edge_type))
+                    # A bounded round-robin frontier gives every seed a turn
+                    # before a hub gets a second continuation.
+                    frontier = []
+                    for position in range(MAX_NEIGHBORS):
+                        for seed in keys:
+                            if position < len(following[seed]) and len(frontier) < MAX_NEIGHBORS:
+                                frontier.append(following[seed][position])
+                    if not frontier:
                         break
-                nodes.extend(expansions)
+                nodes.extend(select_graph_evidence(candidates, terms,
+                                                    MAX_GRAPH_EVIDENCE - len(nodes)))
             return nodes, edges
 
         with self.driver_factory().session() as session:

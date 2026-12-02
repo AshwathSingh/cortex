@@ -208,3 +208,56 @@ def test_graph_expansion_caps_fanout_and_avoids_document_sibling_paths(graph,neo
     assert len(first) == MAX_GRAPH_EVIDENCE
     assert [item.node_key for item in first] == [item.node_key for item in second]
     assert len(set(item.node_key for item in first)) == len(first)
+
+
+@pytest.mark.integration
+def test_high_degree_first_hop_does_not_starve_two_hop_evidence(graph, neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run("""
+        CREATE (seed:Issue {workspace_id:$ws,id:37300,title:'Twodepthneedle',body:'Primary topic detail.'})
+        WITH seed
+        UNWIND range(1,20) AS i
+        CREATE (n:PullRequest {workspace_id:$ws,id:37300+i,title:'Implementation',body:'Routine implementation detail.'})
+        CREATE (seed)-[:MANUAL_RELATIONSHIP {relationship_type:'IMPLEMENTS'}]->(n)
+        WITH n,i
+        WHERE i=1
+        CREATE (reason:DocumentSection {workspace_id:$ws,id:'twodepth/reason',heading:'Decision',body:'The rollout changed because the old queue lost acknowledged jobs.'})
+        CREATE (n)-[:MANUAL_RELATIONSHIP {relationship_type:'DECIDED_IN'}]->(reason)
+        """, ws=TEST_WORKSPACE_ID).consume()
+    result = Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Twodepthneedle')
+    assert len(result) == MAX_GRAPH_EVIDENCE
+    rationale = next(item for item in result if item.node_key == 'DocumentSection:twodepth/reason')
+    assert [edge['type'] for edge in rationale.path] == ['IMPLEMENTS','DECIDED_IN']
+
+
+@pytest.mark.integration
+def test_multiple_seeds_share_frontier_and_final_evidence_budget(graph,neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run("""
+        CREATE (a:Issue {workspace_id:$ws,id:37400,title:'Fairneedle first',body:'First seed detail.'})
+        CREATE (b:Issue {workspace_id:$ws,id:37500,title:'Fairneedle second',body:'Second seed detail.'})
+        CREATE (child:PullRequest {workspace_id:$ws,id:37501,title:'Critical change',body:'The implementation uses durable receipts.'})
+        CREATE (reason:DocumentSection {workspace_id:$ws,id:'fair/reason',heading:'Decision',body:'A process crash previously lost in-memory receipts.'})
+        CREATE (b)-[:MANUAL_RELATIONSHIP {relationship_type:'IMPLEMENTS'}]->(child)
+        CREATE (child)-[:MANUAL_RELATIONSHIP {relationship_type:'DECIDED_IN'}]->(reason)
+        WITH a
+        UNWIND range(1,20) AS i
+        CREATE (noise:Issue {workspace_id:$ws,id:37400+i,title:'Associated task',body:'A separate maintenance task.'})
+        CREATE (a)-[:MANUAL_RELATIONSHIP {relationship_type:'RELATED_TO'}]->(noise)
+        """,ws=TEST_WORKSPACE_ID).consume()
+    retriever=Neo4jEvidenceRetriever(lambda:neo4j_driver)
+    result=retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Fairneedle')
+    ids={item.node_key for item in result}
+    assert len(result) == MAX_GRAPH_EVIDENCE
+    assert {'Issue:37400','Issue:37500','PullRequest:37501','DocumentSection:fair/reason'} <= ids
+    assert result == retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Fairneedle')
+
+
+def test_generic_two_hop_paths_get_no_reserved_evidence_slots():
+    from app.services.assistant_evidence import select_graph_evidence
+    def candidate(identifier, path, body):
+        return {'labels':['Issue'],'props':{'id':identifier,'body':body},'seed':'Issue:seed',
+                'path':tuple({'source':'Issue:seed','target':f'Issue:{identifier}','type':kind,'evidence':''} for kind in path)}
+    direct=candidate(1,['IMPLEMENTS'],'Needle concrete answer.')
+    generic=candidate(2,['RELATED_TO','RELATED_TO'],'Unrelated detail.')
+    assert select_graph_evidence([generic,direct],['needle'],1) == [direct]
