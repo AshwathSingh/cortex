@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { CreateRelationshipDialog } from "@/components/graph/create-relationship-dialog";
 import { GraphCanvas } from "@/components/graph/graph-canvas";
@@ -116,6 +116,7 @@ export function GraphView({
   const { summary: connectionSummary, tick: connectionTick, refresh: refreshConnections } =
     useConnectionActivity(workspaceId, reloadToken);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const suggestionTrigger = useRef<HTMLButtonElement>(null);
   const [selectedTypes, setSelectedTypes] = useState<GraphNodeType[]>(ALL_NODE_TYPES);
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -515,7 +516,9 @@ export function GraphView({
               {connectionSummary?.enabled ? (
                 <button
                   type="button"
-                  aria-pressed={showSuggestions}
+                  ref={suggestionTrigger}
+                  aria-expanded={showSuggestions && !selection}
+                  aria-controls={showSuggestions && !selection ? "suggested-connections-panel" : undefined}
                   onClick={() => { setShowSuggestions((open) => !open); setSelection(null); }}
                   className="h-9 whitespace-nowrap rounded-lg border border-border/60 px-3 text-xs font-medium text-accent-bright hover:bg-accent/10"
                 >
@@ -712,13 +715,13 @@ export function GraphView({
           ) : null}
         </div>
         {showSuggestions && !selection ? (
-          <div className="w-[22rem] max-w-[40vw] shrink-0 overflow-y-auto border-l border-[var(--cortex-graph-divider)] p-4">
+          <div className="fixed inset-x-0 bottom-0 top-[var(--cortex-mobile-header-height)] z-30 min-h-0 bg-background md:static md:z-auto md:w-[28rem] md:max-w-[46vw] md:shrink-0 md:border-l md:border-[var(--cortex-graph-divider)]">
             <SuggestedConnections
               workspaceId={workspaceId}
               canEdit={canEdit}
               version={connectionTick}
               onChanged={refreshConnections}
-              onClose={() => setShowSuggestions(false)}
+              onClose={() => { setShowSuggestions(false); refreshConnections(); suggestionTrigger.current?.focus(); }}
             />
           </div>
         ) : null}

@@ -104,15 +104,15 @@ describe("suggested connections list", () => {
 
   it("shows both artifacts, type, confidence and evidence", async () => {
     mount(true);
-    expect(await screen.findByText("#1 Login bug")).toBeInTheDocument();
-    expect(screen.getByText("#2 Auth rewrite")).toBeInTheDocument();
-    expect(screen.getByText(/depends on · 55% confidence/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /#1 Login bug/ })).toBeInTheDocument();
+    expect(screen.getAllByText("#2 Auth rewrite")).toHaveLength(2);
+    expect(screen.getByText(/55% agent score · An estimate, not verification/)).toBeInTheDocument();
     expect(screen.getByText(/probability 55%/)).toBeInTheDocument();
   });
 
   it("gives viewers the list but no buttons", async () => {
     mount(false);
-    await screen.findByText("#1 Login bug");
+    await screen.findByRole("button", { name: /#1 Login bug/ });
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reject" })).toBeNull();
   });
