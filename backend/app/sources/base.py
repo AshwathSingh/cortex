@@ -30,6 +30,7 @@ from neo4j import Driver
 KIND_GITHUB = "github"
 KIND_SLACK = "slack"
 KIND_DISCORD = "discord"
+KIND_JIRA = "jira"
 
 
 class SourceError(Exception):

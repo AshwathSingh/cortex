@@ -8,6 +8,7 @@ from app.models.graph_comment import (
     GraphComment,
     GraphCommentView,
 )
+from app.models.jira_connection import JiraConnection
 from app.models.oauth_transaction import OAuthTransaction
 from app.models.session import UserSession
 from app.models.source_credential import SourceCredential, SourceInstallTransaction
@@ -32,6 +33,7 @@ __all__ = [
     "GraphComment",
     "GraphCommentView",
     "InviteStatus",
+    "JiraConnection",
     "OAuthTransaction",
     "Role",
     "SourceCredential",

@@ -8,7 +8,7 @@ const { replace, router } = vi.hoisted(() => { const replace = vi.fn(); return {
 vi.mock("next/navigation", () => ({ useRouter: () => router }));
 const OPTIONS: SourceOptions = {
   can_manage_sources: true,
-  providers: ["github", "upload", "slack", "discord"].map((kind) => ({
+  providers: ["github", "upload", "jira", "slack", "discord"].map((kind) => ({
     kind: kind as SourceOptions["providers"][number]["kind"],
     available: true,
     reason: null,
@@ -61,7 +61,7 @@ it("offers all source types and links to each connection flow", async () => {
     within(screen.getByRole("list", { name: "Source types" })).getAllByRole(
       "listitem",
     ),
-  ).toHaveLength(4);
+  ).toHaveLength(5);
 });
 it("explains an unconfigured provider and does not offer its action", async () => {
   const options = {

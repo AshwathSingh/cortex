@@ -11,6 +11,7 @@ import {
   type RemovalTarget,
 } from "@/components/sources/remove-source-modal";
 import { ChatConnections } from "@/components/sources/chat-connections";
+import { JiraConnect } from "@/components/sources/jira-connect";
 import { SourceFailureList } from "@/components/sources/source-failures";
 import { SourceStatus } from "@/components/sources/source-status";
 import { DocumentUpload } from "@/components/uploads/document-upload";
@@ -513,10 +514,13 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
         />
       ) : null}
       {state.kind !== "loading" && !isWorkspaceLoading && canAddSources ? (
-        <ChatConnections
-          workspaceId={workspaceId}
-          onIngested={() => setRequestVersion((version) => version + 1)}
-        />
+        <>
+          <JiraConnect workspaceId={workspaceId} />
+          <ChatConnections
+            workspaceId={workspaceId}
+            onIngested={() => setRequestVersion((version) => version + 1)}
+          />
+        </>
       ) : null}
       {removalTarget ? (
         <RemoveSourceModal

@@ -12,6 +12,7 @@ from app.api import (
     health,
     ingest,
     invites,
+    jira,
     members,
     roles,
     source_failures,
@@ -62,6 +63,7 @@ app.include_router(uploads.router)
 app.include_router(graph_comments.router)
 app.include_router(source_failures.router)
 app.include_router(connections.router)
+app.include_router(jira.router)
 
 
 @app.get("/health")

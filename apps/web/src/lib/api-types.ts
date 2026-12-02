@@ -167,6 +167,23 @@ export type ChatConnection = {
   installed_by_name: string | null;
 };
 
+/** The workspace's Jira Cloud connection. The token is only ever a mask. */
+export type JiraConnection = {
+  site_url: string;
+  email: string;
+  api_token: string | null;
+  status:
+    | "connected"
+    | "syncing"
+    | "auth_error"
+    | "rate_limited"
+    | "error"
+    | "disconnected";
+  selected_project_keys: string[];
+  last_synced_at: string | null;
+  workspace_id: string;
+};
+
 /** One channel offered in the picker before ingestion. */
 export type ChannelOption = {
   id: string;
@@ -340,7 +357,7 @@ export type CommentActivity = {
 
 
 export type SourceOption = {
-  kind: "github" | "upload" | "slack" | "discord";
+  kind: "github" | "upload" | "jira" | "slack" | "discord";
   available: boolean;
   reason: string | null;
 };

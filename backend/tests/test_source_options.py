@@ -31,7 +31,7 @@ def test_source_options_explain_availability_and_permission(
     data = client.get(URL).json()
     assert data["can_manage_sources"] is may_manage
     providers = {item["kind"]: item for item in data["providers"]}
-    assert set(providers) == {"github", "upload", "slack", "discord"}
+    assert set(providers) == {"github", "upload", "jira", "slack", "discord"}
     assert providers["github"]["available"] and providers["upload"]["available"]
     assert not providers["slack"]["available"] and not providers["discord"]["available"]
     assert "not configured" in providers["slack"]["reason"]
