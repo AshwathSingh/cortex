@@ -412,14 +412,14 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                 className="min-h-11 w-full rounded-md bg-transparent pl-8 pr-2 text-xs text-foreground placeholder:text-subtle hover:bg-surface/35 focus:bg-surface/35 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9"
               />
             </label>
-            <FilterSelect label="Source provider" value={provider} onChange={setProvider} options={[
+            <FilterSelect label="Source provider" value={provider} onChange={setProvider} onClear={provider !== "all" ? () => setProvider("all") : undefined} options={[
               { value: "all", label: "All providers" },
               { value: "github", label: "GitHub" },
               { value: "upload", label: "Documents" },
               { value: "slack", label: "Slack" },
               { value: "discord", label: "Discord" },
             ]} />
-            <FilterSelect label="Source status" value={status} onChange={setStatus} options={[
+            <FilterSelect label="Source status" value={status} onChange={setStatus} onClear={status !== "all" ? () => setStatus("all") : undefined} options={[
               { value: "all", label: "All statuses" },
               { value: "FAILED", label: "Needs attention" },
               { value: "PENDING", label: "Syncing" },

@@ -699,6 +699,22 @@ it("focuses the requested source control after asynchronous loading", async () =
 
 
 describe("source inventory filters", () => {
+  it("clears one applied filter while preserving the other", async () => {
+    const user = userEvent.setup();
+    mockFetch(200, [source({ repo: "acme/platform", status: "FAILED" }), source({ kind: "upload", repo: "decision.txt", status: "FAILED" })]);
+    renderInventory("VIEWER");
+    const inventory = await screen.findByRole("list", { name: "Indexed sources" });
+    await user.click(screen.getByRole("combobox", { name: "Source provider: All providers" }));
+    await user.click(screen.getByRole("option", { name: "Documents" }));
+    await user.click(screen.getByRole("combobox", { name: "Source status: All statuses" }));
+    await user.click(screen.getByRole("option", { name: "Needs attention" }));
+    expect(within(inventory).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Clear source provider filter" }));
+    expect(within(inventory).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("combobox", { name: "Source status: Needs attention" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear source provider filter" })).not.toBeInTheDocument();
+  });
+
   it("combines name, provider, and status filters and resets an empty result", async () => {
     const user = userEvent.setup();
     mockFetch(200, [

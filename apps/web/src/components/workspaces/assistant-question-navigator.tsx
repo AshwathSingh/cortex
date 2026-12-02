@@ -17,12 +17,15 @@ export function AssistantQuestionNavigator({ questions, onSelect }: {
   const dialogId = useId();
   const headingId = useId();
   const resultsId = useId();
+  const searchable = questions.length > 5;
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const matches = questions.map((question, index) => ({ ...question, number: index + 1 }))
-    .filter(({ question, number }) => `${number} ${question}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    .filter(({ question, number }) => terms.every((term) => `${number} ${question}`.toLocaleLowerCase().includes(term)));
 
   useEffect(() => {
     if (!open) return;
-    search.current?.focus();
+    if (searchable) search.current?.focus();
+    else root.current?.querySelector<HTMLButtonElement>("[data-question]")?.focus();
     const dismiss = (event: PointerEvent) => {
       if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
     };
@@ -30,7 +33,7 @@ export function AssistantQuestionNavigator({ questions, onSelect }: {
     const close = () => setOpen(false);
     window.addEventListener("resize", close);
     return () => { document.removeEventListener("pointerdown", dismiss); window.removeEventListener("resize", close); };
-  }, [open]);
+  }, [open, searchable]);
 
   function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
     if (event.key === "Escape") {
@@ -76,9 +79,9 @@ export function AssistantQuestionNavigator({ questions, onSelect }: {
       {open ? <div id={dialogId} role="dialog" aria-labelledby={headingId} onKeyDown={handleKeys}
         style={position} className="fixed z-40 w-[22rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border/60 bg-background shadow-2xl shadow-black/30">
         <div className="border-b border-border/30 px-3 py-3">
-          <h2 id={headingId} className="mb-2 text-xs font-medium text-foreground">Questions in this conversation</h2>
-          <input ref={search} type="search" aria-label="Find a question" aria-controls={resultsId} placeholder="Find a question…" value={query} onChange={(event) => setQuery(event.target.value)}
-            className="w-full rounded-md border border-border/40 bg-surface/30 px-2.5 py-2 text-sm text-foreground placeholder:text-subtle focus:outline-2 focus:outline-accent-bright" />
+          <h2 id={headingId} className="text-xs font-medium text-foreground">Questions in this conversation</h2>
+          {searchable ? <input ref={search} type="search" aria-label="Find a question" aria-controls={resultsId} placeholder="Find a question…" value={query} onChange={(event) => setQuery(event.target.value)}
+            className="mt-2 w-full rounded-md border border-border/40 bg-surface/30 px-2.5 py-2 text-sm text-foreground placeholder:text-subtle focus:outline-2 focus:outline-accent-bright" /> : null}
         </div>
         <nav id={resultsId} aria-label="Conversation questions" className="max-h-[min(22rem,50dvh)] overflow-y-auto overscroll-contain p-1.5">
           {matches.length ? <ol>{matches.map(({ id, question, number }) => <li key={id}>

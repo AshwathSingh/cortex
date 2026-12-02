@@ -19,6 +19,28 @@ function Harness() {
 }
 
 describe("FilterSelect", () => {
+  it("makes an applied filter individually reversible and restores trigger focus", async () => {
+    const user = userEvent.setup();
+    const clear = vi.fn();
+    render(<FilterSelect label="Provider" options={options} value="github" onChange={vi.fn()} onClear={clear} />);
+    const trigger = screen.getByRole("combobox");
+    await user.click(trigger);
+    await user.click(screen.getByRole("button", { name: "Clear provider filter" }));
+    expect(clear).toHaveBeenCalledOnce();
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+
+  it("scrolls the keyboard-highlighted option into view", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(screen.getByRole("combobox"));
+    const option = screen.getByRole("option", { name: "Documents" });
+    const scroll = vi.fn();
+    Object.defineProperty(option, "scrollIntoView", { value: scroll, configurable: true });
+    await user.keyboard("{End}");
+    expect(scroll).toHaveBeenCalledWith({ block: "nearest" });
+  });
   it("shows the selected option, commits a click, and returns focus", async () => {
     const user = userEvent.setup();
     render(<Harness />);
