@@ -374,7 +374,12 @@ def test_the_removal_preview_counts_artifacts_and_attached_edges(editor):
     assert "workspace_id: $workspace_id" in seen["cypher"]
 
 
-def test_removing_the_jira_source_from_the_sources_page_also_disconnects(editor, monkeypatch):
+def test_removing_the_connected_jira_site_via_the_generic_endpoint_is_rejected(
+    editor, monkeypatch
+):
+    """The generic, no-preview "Remove source" action must not be able to wipe
+    the live connection's data; that destructive path only exists behind the
+    dedicated disconnect endpoint's preview and typed confirmation."""
     client, sessions = editor
     synced_connection(client, sessions)
     monkeypatch.setattr(source_removal, "remove_source", lambda *a, **k: None)
@@ -388,10 +393,10 @@ def test_removing_the_jira_source_from_the_sources_page_also_disconnects(editor,
         )
     finally:
         app.dependency_overrides.pop(graph_neo4j, None)
-    assert r.status_code == 204
+    assert r.status_code == 409
     with sessions() as s:
         conn = s.scalar(select(JiraConnection))
-        assert conn.status == "disconnected" and conn.last_sync_cursor is None
+        assert conn.status == "connected" and conn.last_sync_cursor is not None
 
 
 # --- review fixes ----------------------------------------------------------

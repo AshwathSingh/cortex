@@ -57,6 +57,7 @@ from app.services.jira_connections import (
     build_jira_adapter,
     finish_jira_sync,
     set_jira_status,
+    status_for_error,
 )
 from app.sources.pipeline import (
     GraphUnavailable,
@@ -333,9 +334,13 @@ def ingest_jira(
         # The caller's own session was already accepted above, so a 401 here is
         # Jira rejecting the stored token. Sent as 401 the web client would sign
         # the user out, so it goes out as a bad gateway with the same wording.
-        status_by_code = {401: "auth_error", 429: "rate_limited", 502: "error", 503: "error"}
-        if error.status_code in status_by_code:
-            set_jira_status(session, body.workspace_id, status_by_code[error.status_code])
+        # `_ingest` raises this HTTPException from inside `except SourceError`,
+        # so Python's implicit chaining leaves the original error on
+        # `__context__`; reuse the same status mapping the scheduler uses
+        # instead of re-deriving it from the already-collapsed HTTP code.
+        cause = error.__context__
+        if isinstance(cause, SourceError):
+            set_jira_status(session, body.workspace_id, status_for_error(cause))
         if error.status_code == 401:
             raise HTTPException(status_code=502, detail=error.detail)
         raise

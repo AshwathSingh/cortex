@@ -57,6 +57,7 @@ def fake_jira(status=200, body=None, seen=None):
         ("https://a.b.atlassian.net", None),
         ("https://user@acme.atlassian.net", None),
         ("https://acme.atlassian.net:8443", None),
+        ("https://acme.atlassian.net:abc", None),
         ("", None),
     ],
 )

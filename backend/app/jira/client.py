@@ -64,9 +64,16 @@ def normalize_site_url(raw: str) -> str:
     parts = urlsplit(text)
     host = (parts.hostname or "").lower()
     label = host.removesuffix(SITE_SUFFIX)
+    try:
+        has_port = parts.port is not None
+    except ValueError:
+        # e.g. a non-numeric or out-of-range port segment.
+        raise InvalidSourceRef(
+            "Enter a Jira Cloud site URL of the form https://<site>.atlassian.net"
+        )
     if (
         parts.scheme != "https"
-        or parts.port is not None
+        or has_port
         or parts.username
         or not host.endswith(SITE_SUFFIX)
         or not label

@@ -42,6 +42,17 @@ def test_lists_nest_and_number():
     assert adf_to_text(adf) == "- a\n- b\n  1. b1"
 
 
+def test_an_empty_list_item_keeps_later_items_numbered_correctly():
+    item = lambda *c: {"type": "listItem", "content": list(c)}
+    adf = doc(
+        {
+            "type": "orderedList",
+            "content": [item(p(t("Step one"))), item(), item(p(t("Step three")))],
+        }
+    )
+    assert adf_to_text(adf) == "1. Step one\n2.\n3. Step three"
+
+
 def test_code_block_mentions_links_cards_and_emoji():
     adf = doc(
         {"type": "codeBlock", "content": [t("x = 1\ny = 2")]},

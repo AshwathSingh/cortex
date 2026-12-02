@@ -425,6 +425,21 @@ def delete_workspace_source(
     load_workspace_for_user(session, user, workspace_id, permission=Permission.SOURCES_WRITE)
     if body.channel_id and body.kind not in ("slack", "discord"):
         raise HTTPException(status_code=422, detail="Only chat sources have channels.")
+    if body.kind == "jira":
+        # This generic, no-preview modal is for one-off cleanup of a *stale*
+        # Jira source (e.g. leftovers from a site the workspace reconnected
+        # away from). The currently-connected site's data is a destructive,
+        # whole-connection removal and must go through the dedicated
+        # DELETE /workspaces/{id}/jira?remove_data=true flow, which previews
+        # the artifact/edge count and requires typed confirmation.
+        from app.services.jira_connections import get_jira_connection
+
+        row = get_jira_connection(session, workspace_id)
+        if row is not None and row.status != "disconnected" and row.site_url == body.external_ref:
+            raise HTTPException(
+                status_code=409,
+                detail="This is the connected Jira site. Use Disconnect in the Jira panel to remove its data.",
+            )
     try:
         remove_source(session, driver, workspace_id, body.kind, body.external_ref, body.channel_id, actor=f"user:{user.id}")
     except SourceChanged as error:
@@ -433,21 +448,6 @@ def delete_workspace_source(
     except (Neo4jError, DriverError, SQLAlchemyError):
         session.rollback()
         raise HTTPException(status_code=503, detail="Removal could not finish. Retry to complete cleanup safely.")
-    if body.kind == "jira":
-        # The site's data is gone, so the connection must not keep syncing it
-        # back in; a reconnect starts with a full import.
-        from app.services.jira_connections import (
-            disconnect_jira_keep_data,
-            get_jira_connection,
-        )
-
-        row = get_jira_connection(session, workspace_id)
-        # Only when it is the connected site's data that went: removing an old
-        # site's leftovers must not disconnect the current one.
-        if row is not None and row.site_url == body.external_ref:
-            disconnect_jira_keep_data(session, workspace_id)
-            row.last_sync_cursor = row.last_synced_at = None
-            session.commit()
 
 
 @router.get("/{workspace_id}/sources/channels")

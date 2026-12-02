@@ -44,6 +44,10 @@ def _block(node: dict[str, Any], indent: str = "") -> list[str]:
             if inner:
                 lines.append(f"{indent}{marker}{inner[0].lstrip()}")
                 lines.extend(inner[1:])
+            else:
+                # Keep the empty item instead of dropping it, so later items
+                # keep their real position/number.
+                lines.append(f"{indent}{marker}".rstrip())
         return lines
     if kind == "tableRow":
         cells = [" ".join(" ".join(_block(c)) for c in cell.get("content") or []) for cell in children]

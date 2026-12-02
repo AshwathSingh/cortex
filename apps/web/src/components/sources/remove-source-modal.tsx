@@ -148,9 +148,11 @@ export function RemoveSourceModal({
                 ? "Indexed pull requests and issues"
                 : source.kind === "upload"
                   ? "The indexed document and its sections"
-                  : channel
-                    ? "This channel and its indexed messages"
-                    : "All indexed channels and messages from this source"}
+                  : source.kind === "jira"
+                    ? "Indexed issues from this Jira site"
+                    : channel
+                      ? "This channel and its indexed messages"
+                      : "All indexed channels and messages from this source"}
               , along with their graph relationships, attached comments and
               review evidence.
             </p>
