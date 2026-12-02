@@ -122,7 +122,7 @@ it("lets an editor pick projects and import their issues", async () => {
   await user.click(
     await screen.findByRole("button", { name: "Import issues" }),
   );
-  expect(await screen.findByText(/Imported 5 issues/)).toBeVisible();
+  expect(await screen.findByText(/Synced 5 issues/)).toBeVisible();
   expect(onIngested).toHaveBeenCalledTimes(1);
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/ingest/jira",
@@ -146,4 +146,19 @@ it("shows the server's reason when the import fails", async () => {
     .setup()
     .click(await screen.findByRole("button", { name: "Import issues" }));
   expect(await screen.findByText(/Reconnect Jira/)).toBeVisible();
+});
+
+it("shows the last sync time and offers Sync now once synced", async () => {
+  mockApi({
+    jira: () =>
+      json({
+        ...CONNECTED,
+        selected_project_keys: ["KAN"],
+        last_synced_at: "2026-12-01T20:00:00Z",
+      }),
+  });
+  render(<JiraConnect workspaceId={WS} />);
+  expect(await screen.findByRole("button", { name: "Sync now" })).toBeEnabled();
+  expect(screen.queryByText("Never")).not.toBeInTheDocument();
+  expect(screen.getByText("Last synced")).toBeVisible();
 });

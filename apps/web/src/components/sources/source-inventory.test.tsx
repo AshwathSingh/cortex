@@ -478,6 +478,31 @@ describe("SourceInventory", () => {
     });
   });
 
+  it("syncs a Jira site from its stored connection, sending no URL", async () => {
+    const site = "https://acme.atlassian.net";
+    const fetchFn = mockApi([
+      [source({ repo: site, kind: "jira", issues: 5, total_items: 5 })],
+    ]);
+    renderInventory();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /sync acme.atlassian.net now/i }),
+    );
+
+    await waitFor(() =>
+      expect(fetchFn).toHaveBeenCalledWith(
+        "/api/ingest/jira",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    const post = fetchFn.mock.calls.find(
+      ([url]) => String(url) === "/api/ingest/jira",
+    );
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+      workspace_id: WORKSPACE_ID,
+    });
+  });
+
   it("shows the row as syncing until the re-sync finishes, then refreshes it", async () => {
     let finish: (() => void) | undefined;
     const inFlight = new Promise<Response>((resolve) => {

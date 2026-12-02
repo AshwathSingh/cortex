@@ -154,7 +154,13 @@ export function JiraConnect({
         body: JSON.stringify({ workspace_id: workspaceId }),
       });
       setResult(
-        `Imported ${done.issues.toLocaleString()} issue${done.issues === 1 ? "" : "s"} from ${done.site}.`,
+        `Synced ${done.issues.toLocaleString()} issue${done.issues === 1 ? "" : "s"} from ${done.site}.`,
+      );
+      // The server stamped the sync time; read it back for the row above.
+      setConnection(
+        await apiRequest<JiraConnection | null>(
+          `/api/workspaces/${workspaceId}/jira`,
+        ),
       );
       onIngested?.();
     } catch (requestError) {
@@ -229,6 +235,14 @@ export function JiraConnect({
             <div className="flex gap-3">
               <dt className="w-24 text-muted">Status</dt>
               <dd className="text-foreground">{connection.status}</dd>
+            </div>
+            <div className="flex gap-3">
+              <dt className="w-24 text-muted">Last synced</dt>
+              <dd className="text-foreground">
+                {connection.last_synced_at
+                  ? new Date(connection.last_synced_at).toLocaleString()
+                  : "Never"}
+              </dd>
             </div>
             <div className="flex gap-3">
               <dt className="w-24 text-muted">Projects</dt>
@@ -311,7 +325,11 @@ export function JiraConnect({
                 disabled={busy || connection.selected_project_keys.length === 0}
                 onClick={importIssues}
               >
-                {busy ? "Working…" : "Import issues"}
+                {busy
+                  ? "Working…"
+                  : connection.last_synced_at
+                    ? "Sync now"
+                    : "Import issues"}
               </Button>
             </div>
           )}

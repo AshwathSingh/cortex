@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     jev_timeout_ms: int = Field(default=20_000, gt=0)
     jev_max_retries: int = Field(default=3, ge=0, le=10)
 
+    # Jira Cloud (US-13): minutes between scheduled syncs of every connected site.
+    # 0 turns the scheduler off (manual "Sync now" still works).
+    jira_sync_interval_minutes: int = Field(default=15, ge=0, le=1440)
+
     # Connection Agent routing (US-23). >= threshold: active edge; between the
     # floor and the threshold: pending_review; below the floor: discarded. The
     # values are Noul probabilities, for which the TypeSafe docs suggest 0.7/0.3.

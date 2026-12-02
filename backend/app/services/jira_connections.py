@@ -72,3 +72,29 @@ def usable_jira_connection(session: Session, workspace_id: uuid.UUID) -> JiraCon
         session.rollback()
         raise JiraNotConnected() from None
     return row
+
+
+def build_jira_adapter(row: JiraConnection, client, *, full: bool = False):
+    """The adapter for one sync: incremental from the cursor, or a full import
+    when there is no cursor yet or ``full`` is set. Raises ``InvalidSourceRef``
+    if no project is selected."""
+    from app.sources.jira import JiraAdapter
+
+    return JiraAdapter(
+        client,
+        connection_id=row.id,
+        project_keys=list(row.selected_project_keys or []),
+        since=None if full else row.last_sync_cursor,
+    )
+
+
+def finish_jira_sync(session: Session, row: JiraConnection, started) -> None:
+    """Advance the cursor to when this sync *began*. Called only after the whole
+    sync succeeded, so a failed or partial run leaves it where it was and the
+    next one re-reads everything it missed."""
+    from datetime import datetime, timezone
+
+    row.last_synced_at = datetime.now(timezone.utc)
+    row.last_sync_cursor = started
+    row.status = "connected"
+    session.commit()

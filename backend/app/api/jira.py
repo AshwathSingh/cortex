@@ -249,6 +249,9 @@ def select_jira_projects(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             f"Unknown Jira project: {', '.join(unknown[:5])}",
         )
+    if set(keys) != set(row.selected_project_keys or []):
+        # A cursor from the old selection would skip the new project's history.
+        row.last_sync_cursor = None
     row.selected_project_keys = keys
     session.commit()
     return _response(row)

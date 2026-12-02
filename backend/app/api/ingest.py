@@ -53,7 +53,7 @@ from app.sources.base import (
 )
 from app.sources.discord import DiscordAdapter
 from app.sources.github import GitHubAdapter
-from app.sources.jira import JiraAdapter
+from app.services.jira_connections import build_jira_adapter, finish_jira_sync
 from app.sources.pipeline import (
     GraphUnavailable,
     IngestionOutcome,
@@ -287,6 +287,8 @@ def ingest_discord(
 
 class JiraIngestRequest(BaseModel):
     workspace_id: uuid.UUID
+    #: Re-read every issue instead of only those updated since the last sync.
+    full: bool = False
 
 
 class JiraIngestResponse(BaseModel):
@@ -308,11 +310,7 @@ def ingest_jira(
     )
     client, connection = open_jira_client(session, body.workspace_id, build_client)
     try:
-        adapter = JiraAdapter(
-            client,
-            connection_id=connection.id,
-            project_keys=list(connection.selected_project_keys or []),
-        )
+        adapter = build_jira_adapter(connection, client, full=body.full)
     except InvalidSourceRef as e:
         client.close()
         raise HTTPException(status_code=422, detail=str(e))
@@ -336,9 +334,7 @@ def ingest_jira(
         raise
     # Only reached on success (failures raise above), so the cursor never moves
     # past data that was not imported.
-    connection.last_synced_at = datetime.now(timezone.utc)
-    connection.last_sync_cursor = started
-    session.commit()
+    finish_jira_sync(session, connection, started)
     return JiraIngestResponse(
         site=outcome.display_ref, issues=outcome.counts.get("issues", 0)
     )

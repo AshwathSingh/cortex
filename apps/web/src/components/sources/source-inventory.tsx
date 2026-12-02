@@ -233,19 +233,21 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
    * limit, so every button is disabled while any source in the workspace is
    * PENDING -- including one somebody else started, which the poll reports.
    */
-  async function resync(repo: string) {
+  async function resync(repo: string, kind: "github" | "jira" = "github") {
     const controller = new AbortController();
     resyncControllerRef.current = controller;
     setSyncError(null);
     setSyncingRepo(repo);
 
     try {
-      await apiRequest<IngestResult>("/api/ingest/github", {
+      // A Jira site syncs from its stored connection, so it sends no URL.
+      await apiRequest<IngestResult>(`/api/ingest/${kind}`, {
         method: "POST",
-        body: JSON.stringify({
-          repo_url: githubUrl(repo),
-          workspace_id: workspaceId,
-        }),
+        body: JSON.stringify(
+          kind === "jira"
+            ? { workspace_id: workspaceId }
+            : { repo_url: githubUrl(repo), workspace_id: workspaceId },
+        ),
         signal: controller.signal,
       });
     } catch (requestError) {
@@ -445,6 +447,18 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                         disabled={isSyncing || source.status === "PENDING"}
                       >
                         Re-sync
+                      </Button>
+                    ) : null}
+                    {canAddSources && source.kind === "jira" ? (
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="muted"
+                        aria-label={`Sync ${title} now`}
+                        onClick={() => void resync(source.repo, "jira")}
+                        disabled={isSyncing || source.status === "PENDING"}
+                      >
+                        Sync now
                       </Button>
                     ) : null}
                     {canAddSources && isChatKind(source.kind) ? (

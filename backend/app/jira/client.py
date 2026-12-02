@@ -9,8 +9,10 @@ pipeline and the failure notices need no Jira-specific handling.
 import logging
 import re
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -135,6 +137,15 @@ class JiraClient:
         except ValueError as error:
             raise SourceAPIError("Jira returned an unreadable response.") from error
 
+    def user_timezone(self) -> ZoneInfo | timezone:
+        """The token owner's time zone. JQL date literals are read in it, so the
+        sync cursor has to be written in it too. UTC if Jira gives none/unknown."""
+        name = self._json("GET", "/rest/api/3/myself").get("timeZone")
+        try:
+            return ZoneInfo(name) if name else timezone.utc
+        except (KeyError, ValueError):
+            return timezone.utc
+
     def list_projects(self) -> list[dict[str, str]]:
         """Every project the token can browse, as ``{"key", "name"}``."""
         projects: list[dict[str, str]] = []
@@ -195,3 +206,18 @@ def initial_jql(project_keys: list[str]) -> str:
         raise InvalidSourceRef("Select at least one valid Jira project.")
     quoted = ", ".join(f'"{key}"' for key in project_keys)
     return f"project in ({quoted}) ORDER BY updated ASC"
+
+
+#: Subtracted from the cursor so an issue updated in the same minute as the last
+#: sync (JQL is minute-granular) is not missed. Re-reading it is harmless: the
+#: import is an upsert.
+SYNC_OVERLAP = timedelta(minutes=5)
+
+
+def incremental_jql(
+    project_keys: list[str], since: datetime, tz: ZoneInfo | timezone
+) -> str:
+    """Issues updated since ``since`` (minus the overlap), in the Jira user's zone."""
+    base = initial_jql(project_keys).removesuffix(" ORDER BY updated ASC")
+    cutoff = (since - SYNC_OVERLAP).astimezone(tz).strftime("%Y/%m/%d %H:%M")
+    return f'{base} AND updated >= "{cutoff}" ORDER BY updated ASC'

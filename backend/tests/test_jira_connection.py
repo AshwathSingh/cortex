@@ -6,7 +6,7 @@ from cryptography.fernet import Fernet
 from pydantic import SecretStr
 from sqlalchemy import text
 
-from app.api.jira import get_jira_client_builder
+from app.api.jira import connect_limiter, get_jira_client_builder
 from app.config import settings
 from app.jira.client import JiraClient, normalize_site_url
 from app.main import app
@@ -26,6 +26,7 @@ def configured(monkeypatch):
         settings, "token_encryption_key", SecretStr(Fernet.generate_key().decode())
     )
     monkeypatch.setattr(settings, "token_encryption_previous_keys", None)
+    connect_limiter.reset()
     yield
     app.dependency_overrides.pop(get_jira_client_builder, None)
 

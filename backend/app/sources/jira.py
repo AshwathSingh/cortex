@@ -8,11 +8,12 @@ the life of the connection and what the Sources page shows.
 """
 
 import uuid
+from datetime import datetime
 from typing import ClassVar
 
 from neo4j import Driver
 
-from app.jira.client import JiraClient, initial_jql
+from app.jira.client import JiraClient, incremental_jql, initial_jql
 from app.jira.graph import issue_row, write_jira_graph
 from app.sources.base import (
     KIND_JIRA,
@@ -33,18 +34,30 @@ class JiraAdapter(SourceAdapter):
         *,
         connection_id: uuid.UUID,
         project_keys: list[str],
+        since: datetime | None = None,
     ):
-        """Raises ``InvalidSourceRef`` if no valid project is selected."""
+        """``since`` is the last fully successful sync; None means a full import.
+
+        Raises ``InvalidSourceRef`` if no valid project is selected.
+        """
         self._client = client
         self._connection_id = str(connection_id)
-        self._jql = initial_jql(project_keys)
+        self._project_keys = project_keys
+        self._since = since
+        initial_jql(project_keys)  # validate now, before any lease is taken
 
     @property
     def external_ref(self) -> str:
         return self._client.site_url
 
     def fetch(self) -> FetchedSource:
-        issues = list(self._client.iter_issues(self._jql))
+        if self._since is None:
+            jql = initial_jql(self._project_keys)
+        else:
+            jql = incremental_jql(
+                self._project_keys, self._since, self._client.user_timezone()
+            )
+        issues = list(self._client.iter_issues(jql))
         return FetchedSource(
             external_ref=self.external_ref,
             display_ref=self.external_ref,
