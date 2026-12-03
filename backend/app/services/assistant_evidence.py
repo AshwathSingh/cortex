@@ -2,6 +2,7 @@
 
 import re
 import uuid
+from html.parser import HTMLParser
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -20,7 +21,30 @@ MAX_CONTENT_CHARS = 1800
 MAX_SOURCE_CHARS = 12_000
 MAX_RELATIONSHIPS = 2
 ARTIFACT_LABELS = ("PullRequest", "Issue", "Document", "DocumentSection", "Message")
-STOP_WORDS = frozenset("details detail being used using use utilised utilized utilising utilizing application app project please kindly explain tell a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
+STOP_WORDS = frozenset("all including worked details detail being used using use utilised utilized utilising utilizing application app project please kindly explain tell a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
+
+# Roster questions need coverage across documents, not four incidental keyword
+# matches from one sprint. SECTION_OF provides the source document provenance.
+PEOPLE_EVIDENCE = """
+MATCH (n:DocumentSection)-[:SECTION_OF]->(document:Document)
+WHERE n.workspace_id = $workspace_id AND document.workspace_id = $workspace_id
+  AND ($sprint_patterns = [] OR any(pattern IN $sprint_patterns
+       WHERE toLower(coalesce(document.filename, '')) =~ pattern))
+WITH document, n, toLower(coalesce(n.body, '')) AS body
+WHERE any(term IN $roster_terms WHERE body CONTAINS term)
+WITH document, n, CASE WHEN body CONTAINS 'team members' OR body CONTAINS 'team roster'
+                           OR body CONTAINS 'contributors' THEN 0 ELSE 1 END AS priority
+ORDER BY priority, n.id
+WITH document, collect(n)[..2] AS sections
+ORDER BY document.id
+LIMIT $document_limit
+UNWIND sections AS n
+RETURN labels(n) AS labels,
+       {id: n.id, heading: n.heading, title: n.title,
+        body: substring(coalesce(n.body, ''), 0, $body_limit)} AS props,
+       document.id AS document_id, document.filename AS document_title
+LIMIT $limit
+"""
 
 SEARCH_EVIDENCE = f"""
 MATCH (n)
@@ -110,6 +134,54 @@ class AssistantEvidence:
 PROVIDER_NAMES = frozenset((KIND_SLACK, KIND_DISCORD, KIND_GITHUB))
 PROVIDER_PATTERN = re.compile(r"\b(?:" + "|".join(map(re.escape, sorted(PROVIDER_NAMES))) + r")\b", re.IGNORECASE)
 
+HTML_BLOCKS = frozenset("p div section article header footer h1 h2 h3 h4 h5 h6 li ul ol table tr td th blockquote pre br hr".split())
+HTML_INLINE = frozenset("a b strong em i u s del ins code span small sub sup math-inline img html body head title".split())
+
+
+class _SourceText(HTMLParser):
+    """Read text without rendering HTML or discarding code type parameters."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.hidden = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"script", "style"}:
+            self.hidden += 1
+        elif not self.hidden:
+            if tag in HTML_BLOCKS:
+                self.parts.append("\n")
+            elif tag not in HTML_INLINE:
+                self.parts.append(self.get_starttag_text())
+
+    def handle_endtag(self, tag):
+        if tag in {"script", "style"}:
+            self.hidden = max(0, self.hidden - 1)
+        elif not self.hidden:
+            if tag in HTML_BLOCKS:
+                self.parts.append("\n")
+            elif tag not in HTML_INLINE:
+                self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def readable_source_text(value: str) -> str:
+    parser = _SourceText()
+    parser.feed(value)
+    parser.close()
+    text = "".join(parser.parts)
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    return re.sub(r"\n[ \t]*\n(?:[ \t]*\n)+", "\n\n", text).strip()
+
+
+def project_people_question(question: str) -> bool:
+    people = re.search(r"\b(contributors?|team roster|team members|people)\b|\bwho\b.*\b(worked|working|contributed|involved|on (?:the|this|our) team)\b", question, re.IGNORECASE)
+    scope = re.search(r"\b(project|sprints?|team|contributors?)\b", question, re.IGNORECASE)
+    return bool(people and scope)
+
 
 def provider_passages(text: str, terms: list[str]) -> str:
     """Preserve provider scope in mixed-provider notes, headings, and list items."""
@@ -138,8 +210,7 @@ def provider_passages(text: str, terms: list[str]) -> str:
 
 def evidence_excerpt(body: str, terms: list[str]) -> str:
     """Prefer a passage covering query terms over an unrelated document prefix."""
-    text = re.sub(r"<img\b[^>]*>", "", body, flags=re.IGNORECASE)
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
+    text = readable_source_text(body)
     text = provider_passages(text.replace("\r\n", "\n"), terms).strip()
     if len(text) <= MAX_CONTENT_CHARS:
         return text
@@ -210,12 +281,30 @@ class Neo4jEvidenceRetriever:
     def retrieve(self, workspace_id: uuid.UUID, question: str) -> tuple[AssistantEvidence, ...]:
         workspace = normalise_workspace_id(workspace_id)
         terms = search_terms(question)
+        people_question = project_people_question(question)
         overview = not terms and bool(re.search(r"\b(summarize|summary|overview)\b", question.casefold()))
-        if not terms and not overview:
+        if not terms and not overview and not people_question:
             return ()
 
         @unit_of_work(timeout=10)
         def read(tx):
+            if people_question:
+                roster = list(tx.run(PEOPLE_EVIDENCE, workspace_id=workspace,
+                    roster_terms=["team members", "team roster", "contributors", "developer name", "workload distribution"],
+                    sprint_patterns=[rf".*sprint[ _-]*{number}(?:[^0-9].*|$)" for number in dict.fromkeys(
+                        number for group in re.findall(r"\bsprints?\s+(\d+(?:\s*(?:,\s*(?:and\s+)?|and\s+|&\s*)\d+)*)", question.casefold())
+                        for number in re.findall(r"\d+", group))],
+                    body_limit=MAX_SOURCE_CHARS, document_limit=MAX_ARTIFACTS, limit=MAX_GRAPH_EVIDENCE))
+                if roster:
+                    # Source text supplies names/workload; containment only says
+                    # which document lists it, never proves completed work.
+                    return [{**dict(row), "path": ({
+                        "source": node_key(row["labels"], row["props"]["id"]),
+                        "target": f"Document:{row['document_id']}",
+                        "source_title": row["props"].get("heading") or "",
+                        "target_title": row["document_title"] or "",
+                        "type": "SECTION_OF", "origin": "structural", "confidence": "", "evidence": "",
+                    },)} for row in roster], []
             nodes = list(tx.run(SEARCH_EVIDENCE, workspace_id=workspace, terms=terms,
                                 overview=overview, labels=list(ARTIFACT_LABELS),
                                 body_limit=MAX_SOURCE_CHARS, limit=MAX_ARTIFACTS))
@@ -300,8 +389,9 @@ class Neo4jEvidenceRetriever:
                     break
             label = next(label for label in ARTIFACT_LABELS if label in row["labels"])
             title = _display_title(label, row["props"]) or key
+            excerpt_terms = [*terms, "team members", "workload distribution", "developer name"] if people_question else terms
             result.append(AssistantEvidence(citation_id=f"E{len(result) + 1}", node_key=key,
-                          title=title[:200], content=evidence_excerpt(row["props"].get("body") or "", terms),
+                          title=title[:200], content=evidence_excerpt(row["props"].get("body") or "", excerpt_terms),
                           relationships=tuple(relationships), source_content=row["props"].get("body") or "",
                           path=row.get("path", ())))
         return tuple(result)

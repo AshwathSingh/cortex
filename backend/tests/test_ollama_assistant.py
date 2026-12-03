@@ -253,13 +253,51 @@ def test_unknown_explanation_citations_are_rejected():
         run(lambda request: httpx.Response(200, json=model_response()), synthesis=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'Unsupported detail.', 'citation_ids': ['E99']}]})}}))
 
 
-def test_rejected_explanation_falls_back_to_original_source_text():
+def test_rejected_explanation_does_not_present_related_quotes_as_an_answer():
     result = run(lambda request: httpx.Response(200, json=model_response()),
         synthesis=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs': [{'text': 'Only owners can use browser login.', 'citation_ids': ['E1']}]})}}),
         check=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': '{"supported": false}'}}))
     assert 'Only owners' not in result.answer
-    assert 'Use PKCE for browser login.' in result.answer
+    assert result.answer == UNSUPPORTED_EVIDENCE
+    assert result.citations == ()
+
+
+def test_html_source_is_cleaned_before_selection_and_stays_verifiable():
+    evidence = AssistantEvidence('E1', 'Issue:42', 'OAuth decision',
+        '<h1>OAuth decision</h1><p>Use <strong>PKCE</strong> for browser login.</p>',
+        source_content='<h1>OAuth decision</h1><p>Use <strong>PKCE</strong> for browser login.</p>')
+    requests = []
+    def selection(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json=model_response())
+    result = run(selection, retriever=Retriever((evidence,)))
+    assert '<strong>' not in json.dumps(requests)
     assert result.citations[0].description == 'Use PKCE for browser login.'
+    assert '<p>' not in result.answer
+
+
+def test_numeric_fragment_is_not_an_offered_quotation():
+    assert quote_options(AssistantEvidence('E1', 'Issue:42', 'Fragment', '3.2 Addi'), 'sprints') == []
+
+
+def test_contributor_question_offers_roster_and_workload_not_sprint_feature_boilerplate():
+    roster = 'Sprint 3 Team Members: Ada Jones and Grace Smith.'
+    goal = 'Sprint 3 delivers an assistant and a dashboard.'
+    evidence = AssistantEvidence('E1', 'DocumentSection:plan/0', 'Sprint plan', goal + ' ' + roster)
+    assert quote_options(evidence, 'Who worked on this project, including which sprints?') == [roster]
+
+
+def test_markdown_roster_keeps_names_with_the_heading_that_identifies_them():
+    evidence = AssistantEvidence('E1', 'DocumentSection:plan/0', 'Sprint plan',
+        '## Team members\n- Ada Jones\n- Grace Smith\n\n## Sprint goals\nBuild a dashboard.')
+    assert quote_options(evidence, 'Who worked on this project?') == ['Team members\n- Ada Jones\n- Grace Smith']
+
+
+def test_raw_html_in_generated_answer_is_rejected_even_with_known_citation():
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response()),
+            synthesis=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({
+                'paragraphs': [{'text': '<p>Use PKCE for browser login.</p>', 'citation_ids': ['E1']}]})}}))
 
 
 def test_previous_model_answers_do_not_change_evidence_selection_context():

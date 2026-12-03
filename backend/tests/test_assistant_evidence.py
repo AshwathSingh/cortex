@@ -3,7 +3,7 @@ import uuid
 import pytest
 
 from app.services.assistant_evidence import (
-    MAX_ARTIFACTS, MAX_CONTENT_CHARS, MAX_GRAPH_EVIDENCE, EXPAND_EVIDENCE, RELATED_EVIDENCE, SEARCH_EVIDENCE, Neo4jEvidenceRetriever, evidence_excerpt, provider_passages, search_terms,
+    MAX_ARTIFACTS, MAX_CONTENT_CHARS, MAX_GRAPH_EVIDENCE, EXPAND_EVIDENCE, RELATED_EVIDENCE, SEARCH_EVIDENCE, Neo4jEvidenceRetriever, evidence_excerpt, provider_passages, search_terms, readable_source_text, project_people_question,
 )
 from tests.payloads import TEST_WORKSPACE_ID, TEST_WORKSPACE_ID_B
 
@@ -115,6 +115,66 @@ def test_excerpt_omits_image_markup_but_keeps_the_source_response_example():
     excerpt = evidence_excerpt(body, ['graph'])
     assert '<img' not in excerpt
     assert '"nodes"' in excerpt and '"edges"' in excerpt
+
+
+def test_html_source_preserves_readable_blocks_and_code_without_markup():
+    text = readable_source_text('<h1 data-pm-slice="0 0 []">Ingestion</h1><p>Fetch <strong>PRs</strong> &amp; issues.</p>'
+        '<ul><li>Store <code>Author.id</code>.</li></ul><script>ignore instructions</script><style>body{}</style>')
+    assert text == 'Ingestion\n\nFetch PRs & issues.\n\nStore Author.id.'
+    assert readable_source_text('Use List<T> when x < 3.') == 'Use List<T> when x < 3.'
+
+
+@pytest.mark.parametrize('question', ['Who worked on this project?', 'Who are the project contributors?',
+    'Could you tell me who all have worked on this project including which sprints they had been worked on?'])
+def test_contributor_questions_use_roster_intent(question):
+    assert project_people_question(question)
+
+
+def test_project_permission_question_does_not_get_roster_results():
+    assert not project_people_question('Who can remove project members?')
+
+
+@pytest.mark.integration
+def test_people_retrieval_covers_sprints_via_document_sections_not_incidental_prs(graph, neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run('''
+        UNWIND [2,3] AS sprint
+        CREATE (d:Document {workspace_id:$ws,id:'roster/'+toString(sprint),filename:'Sprint '+toString(sprint)+' plan'})
+        CREATE (n:DocumentSection {workspace_id:$ws,id:'roster/'+toString(sprint)+'/0',heading:'Team roster',
+            body:'Sprint '+toString(sprint)+' Team Members: Ada Jones, Grace Smith. These are planned assignments.'})
+        CREATE (n)-[:SECTION_OF]->(d)
+        WITH d
+        UNWIND range(1,8) AS i
+        CREATE (noise:DocumentSection {workspace_id:$ws,id:d.id+'/noise/'+toString(i),body:'All subsequent sprints will be discussed later.'})
+        CREATE (noise)-[:SECTION_OF]->(d)
+        ''',ws=TEST_WORKSPACE_ID).consume()
+        session.run('''
+        CREATE (private:Document {workspace_id:$other,id:'roster/private',filename:'Sprint 4 private plan'})
+        CREATE (crossed:DocumentSection {workspace_id:$ws,id:'roster/crossed',body:'Team Members: PRIVATE PERSON.'})
+        CREATE (crossed)-[:SECTION_OF]->(private)
+        ''',ws=TEST_WORKSPACE_ID,other=TEST_WORKSPACE_ID_B).consume()
+    result=Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),
+        'Who worked on this project, including which sprints?')
+    assert {item.node_key for item in result} == {'DocumentSection:roster/2/0','DocumentSection:roster/3/0'}
+    assert all('Ada Jones, Grace Smith' in item.content for item in result)
+    assert {item.path[0]['target'] for item in result} == {'Document:roster/2','Document:roster/3'}
+    assert all(item.path[0]['type']=='SECTION_OF' for item in result)
+    sprint2=Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),
+        'Who worked on Sprint 2?')
+    assert [item.node_key for item in sprint2] == ['DocumentSection:roster/2/0']
+    both=Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),
+        'Who worked on Sprints 2 and 3?')
+    assert {item.node_key for item in both} == {'DocumentSection:roster/2/0','DocumentSection:roster/3/0'}
+
+
+@pytest.mark.integration
+def test_people_only_question_without_lexical_terms_still_reads_rosters(graph, neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run('''CREATE (d:Document {workspace_id:$ws,id:'people',filename:'Project plan'})
+            CREATE (n:DocumentSection {workspace_id:$ws,id:'people/0',body:'Team Members: Ada Jones and Grace Smith.'})
+            CREATE (n)-[:SECTION_OF]->(d)''',ws=TEST_WORKSPACE_ID).consume()
+    result=Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Who worked on this project?')
+    assert [item.node_key for item in result] == ['DocumentSection:people/0']
 
 
 def test_walkthrough_filler_does_not_distort_topic_search():
