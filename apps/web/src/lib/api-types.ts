@@ -69,7 +69,7 @@ export type SourceSyncStatus = "PENDING" | "SUCCESS" | "FAILED";
 
 /** Mirrors the `KIND_*` constants in `app.sources.base` and the `kind` values
  *  `data_sources` holds. */
-export type SourceKind = "github" | "upload" | "slack" | "discord";
+export type SourceKind = "github" | "upload" | "slack" | "discord" | "jira";
 
 /** The providers connected through an authorisation flow rather than a URL. */
 export type ChatKind = "slack" | "discord";

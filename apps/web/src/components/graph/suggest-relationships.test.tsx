@@ -84,7 +84,7 @@ it('cannot start when disabled or there are no candidates',async()=>{
 it.each([
   { ...summary, detection_status: 'idle', run_id: null },
   { ...summary, detection_status: 'complete', run_id: 'r2' },
-])('recovers when the server reports $detection_status after the acknowledged run', async (latest) => {
+] satisfies ConnectionSummary[])('recovers when the server reports $detection_status after the acknowledged run', async (latest) => {
   const user = userEvent.setup();
   vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(String(input).endsWith('/plan') ? json(plan) : json({status:'queued',run_id:'r1'}))));
   const changed = vi.fn();
