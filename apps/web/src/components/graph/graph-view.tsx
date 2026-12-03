@@ -10,6 +10,7 @@ import { GraphComments } from "@/components/graph/graph-comments";
 import { GraphEdgeLegend } from "@/components/graph/graph-edge-legend";
 import { GraphInspector, type InspectorState } from "@/components/graph/graph-inspector";
 import { SuggestedConnections } from "@/components/graph/suggested-connections";
+import { SuggestRelationships } from "@/components/graph/suggest-relationships";
 import { buttonClassName } from "@/components/ui/button";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { useOptionalWorkspace } from "@/components/workspaces/workspace-context";
@@ -534,7 +535,8 @@ export function GraphView({
               />
               {visibleEdges.some((edge) => edge.origin === "agent" || edge.type === "AGENT_RELATIONSHIP") ? <button type="button" aria-pressed={showAgentLinks} disabled={reviewOpen}
                 onClick={() => setShowAgentLinks((value) => !value)} className="min-h-9 rounded-md px-2 text-xs text-muted hover:text-foreground disabled:opacity-40">{showAgentLinks ? "Hide detected links" : "Show detected links"}</button> : null}
-              {connectionSummary && (connectionSummary.enabled || connectionSummary.pending_review > 0) ? (
+              {connectionSummary && canEdit ? <SuggestRelationships key={workspaceId} workspaceId={workspaceId} summary={connectionSummary} onChanged={refreshConnections} /> : null}
+              {connectionSummary && connectionSummary.pending_review > 0 ? (
                 <button
                   type="button"
                   ref={suggestionTrigger}
@@ -543,7 +545,7 @@ export function GraphView({
                   onClick={() => { setShowSuggestions((open) => !open); setSelection(null); }}
                   className="h-9 whitespace-nowrap rounded-lg border border-border/60 px-3 text-xs font-medium text-accent-bright hover:bg-accent/10"
                 >
-                  Suggested connections
+                  Review suggestions
                   {connectionSummary.pending_review > 0 ? (
                     <span className="ml-2 rounded-full bg-accent/20 px-1.5 py-0.5 text-[0.65rem]">
                       {connectionSummary.pending_review}

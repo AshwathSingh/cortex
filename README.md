@@ -71,7 +71,7 @@ flowchart LR
 
 1. **Ingest.** A webhook, sync, or upload brings in a raw artifact. The Ingestion service normalizes it into a common format using a shared adapter interface, so new sources can be added without redesigning the pipeline.
 2. **Link to evidence.** The artifact becomes a graph node with a pointer to the original content. Nothing enters the graph without provenance.
-3. **Connect.** The Connection Agent searches for related nodes and proposes relationships as _pending_ edges.
+3. **Connect.** Request a bounded relationship-detection run. New links above 80% are auto-added as inferred; scores from 40% through 80% await review.
 4. **Prune.** On a schedule, the Pruning Agent sweeps the graph for stale or contradictory paths and raises flags.
 5. **Review.** Humans approve or remove proposed edges, and resolve or dismiss flags.
 6. **Ask.** Anyone can query the graph through the UI or the chat assistant.
@@ -111,7 +111,11 @@ Today the graph holds `Repository`, `Author`, `PullRequest`, and `Issue` nodes, 
 
 ### Connection Agent: discover relationships
 
-Runs shortly after each new artifact is ingested. It queries for related nodes and proposes edges, each with a confidence score and supporting evidence. Proposals are **pending** until a user approves, removes, or leaves them. You can also draw relationships manually when the agent misses one.
+Starts only when an editor confirms **Suggest relationships** in the Graph view. The dialog previews
+the comparison count and retry allowance; a run considers at most 100 pairs by default. New results
+above 80% add inferred links automatically; scores from 40% through 80% go to **Review suggestions**.
+Lower scores are discarded. Confidence is not verification, and existing links are not downgraded.
+Sync, uploads, deletion, and chat never start paid detection. See [Connection Agent](docs/CONNECTION_AGENT.md).
 
 ```mermaid
 sequenceDiagram
@@ -119,15 +123,16 @@ sequenceDiagram
     participant ING as Ingestion Service
     participant DB as Knowledge Graph
     participant CA as Connection Agent
+    participant UI as Web Client
 
     GH->>ING: PR / issue event (sync today, webhook planned)
     ING->>ING: Normalize into candidate artifact
     ING->>DB: Write node + evidence link
     DB-->>ING: Ack (node ID)
-    ING->>CA: New artifact ingested
+    UI->>CA: Confirm estimated, bounded detection run
     CA->>DB: Query related nodes
     DB-->>CA: Candidate matches
-    CA->>DB: Propose relationship (pending review)
+    CA->>DB: Add inferred link (>80%) or queue for review (40–80%)
     Note over ING,DB: If ingestion fails, the source is marked with an<br/>error and previously ingested data is untouched.
 ```
 
@@ -327,7 +332,8 @@ docs/images/       Architecture diagram
 | Source sync status | Done |
 | Invite and remove members, delete a workspace | In progress |
 | Slack and document ingestion, evidence store | Planned |
-| Connection Agent, Pruning Agent, flagged issues dashboard | Planned |
+| Connection Agent on-demand detection and review | Done |
+| Pruning Agent, flagged issues dashboard | Planned |
 | Graph-Aware Assistant UI and secured API | Done; opt-in local Ollama cited explanations; hosted providers planned |
 | Jira integration | Stretch |
 

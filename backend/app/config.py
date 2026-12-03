@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Repo-root .env, so settings load the same regardless of the working directory.
@@ -100,13 +100,22 @@ class Settings(BaseSettings):
     jev_timeout_ms: int = Field(default=20_000, gt=0)
     jev_max_retries: int = Field(default=3, ge=0, le=10)
 
-    # Connection Agent routing (US-23). >= threshold: active edge; between the
+    # Connection Agent routing (US-23). > threshold: active edge; between the
     # floor and the threshold: pending_review; below the floor: discarded. The
-    # values are Noul probabilities, for which the TypeSafe docs suggest 0.7/0.3.
-    connection_agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
+    # scores are estimates, not verification; auto-added edges remain inferred.
+    connection_agent_confidence_threshold: float = Field(default=0.8, ge=0, le=1)
     connection_agent_review_floor: float = Field(default=0.4, ge=0, le=1)
     # Candidate pairs sent to Jev per artifact: the cost knob.
     connection_agent_max_candidates: int = Field(default=10, ge=1, le=100)
+    connection_agent_max_pairs_per_run: int = Field(default=100, ge=1, le=10_000)
+
+    @model_validator(mode="after")
+    def validate_connection_limits(self):
+        if self.connection_agent_max_pairs_per_run < self.connection_agent_max_candidates:
+            raise ValueError("Connection run limit must cover at least one artifact's candidate limit")
+        if self.connection_agent_review_floor > self.connection_agent_confidence_threshold:
+            raise ValueError("Connection review floor must not exceed the auto-add threshold")
+        return self
 
     # Postgres holds users, workspaces and membership (US-41). The graph DB holds
     # nodes/edges/evidence; who may see a workspace is a relational question.

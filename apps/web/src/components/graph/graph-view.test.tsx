@@ -574,7 +574,7 @@ it("keeps pending suggestions accessible with the agent paused and preserves the
   }));
   render(<GraphView workspaceId={WORKSPACE_ID} />);
   const canvas=await screen.findByTestId('visible-node-keys');
-  const trigger=await screen.findByRole('button',{name:/Suggested connections/});
+  const trigger=await screen.findByRole('button',{name:/Review suggestions/});
   expect(screen.getByTestId('visible-edge-count')).toHaveTextContent('1');
   await user.click(screen.getByRole('button',{name:'Show detected links'}));
   expect(screen.getByTestId('visible-edge-count')).toHaveTextContent('2');
