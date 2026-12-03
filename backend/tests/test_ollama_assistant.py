@@ -331,6 +331,92 @@ def test_previous_model_answers_do_not_change_evidence_selection_context():
     assert 'PRIVATE_UNSUPPORTED_HISTORY' not in json.dumps(requests)
 
 
+def test_link_origin_and_semantics_reach_selection_synthesis_and_checker():
+    edge={'source':'Issue:42','target':'Issue:7','source_title':'OAuth','target_title':'Identity service',
+          'type':'DEPENDS_ON','origin':'agent','confidence':'0.99','evidence':'A suggested dependency'}
+    source=AssistantEvidence('E1','Issue:42','OAuth decision','Use PKCE for browser login.',relationships=(edge,))
+    requests=[]
+    def capture(request):
+        payload=json.loads(request.content);requests.append(payload)
+        props=payload['format']['properties']
+        if 'supporting_evidence' in props: return httpx.Response(200,json=model_response())
+        if 'supported' in props: return httpx.Response(200,json={'done':True,'message':{'content':'{"supported":true}'}})
+        return httpx.Response(200,json={'done':True,'message':{'content':json.dumps({'paragraphs':[{
+            'text':'Use PKCE for browser login.','citation_ids':['E1']}]})}})
+    run(capture,retriever=Retriever((source,)),synthesis=capture,check=capture)
+    assert len(requests)==3
+    for payload in requests:
+        assert 'source depends on target' in payload['messages'][0]['content']
+        assert 'Agent-origin links remain inferred' in payload['messages'][0]['content']
+        user=json.loads(payload['messages'][-1]['content']) if 'supporting_evidence' not in payload['format']['properties'] else None
+        if user is not None:
+            assert user['source_quotations'][0]['relationships'][0]['origin']=='agent'
+    assert '"origin": "agent"' in requests[0]['messages'][-1]['content']
+
+
+@pytest.mark.parametrize('repaired', [False, True])
+def test_graph_answer_has_at_most_one_verified_repair_and_server_owned_inference_disclosure(repaired):
+    edge={'source':'PullRequest:7','target':'Issue:42','type':'DECIDED_IN','origin':'agent'}
+    source=AssistantEvidence('E1','Issue:42','OAuth decision','Use PKCE for browser login.',path=(edge,))
+    drafts=[]; checks=[]
+    def synthesize(request):
+        payload=json.loads(request.content);drafts.append(payload)
+        text='Only owners can use browser login.' if len(drafts)==1 else 'Use PKCE for browser login.'
+        return httpx.Response(200,json={'done':True,'message':{'content':json.dumps({'paragraphs':[{
+            'text':text,'citation_ids':['E1']}]})}})
+    def check(request):
+        payload=json.loads(json.loads(request.content)['messages'][-1]['content']);checks.append(payload)
+        return httpx.Response(200,json={'done':True,'message':{'content':json.dumps({'supported':len(checks)==2 and repaired})}})
+    answer=run(lambda request:httpx.Response(200,json=model_response()),retriever=Retriever((source,)),
+        synthesis=synthesize,check=check)
+    assert len(drafts)==len(checks)==2
+    assert all('inferred link' in item['proposed_answer']['paragraphs'][0]['text'] for item in checks)
+    repair_data=json.loads(drafts[1]['messages'][-1]['content'])
+    assert repair_data['source_quotations'][0]['discovery_link_inferred'] is True
+    assert 'graph_path' not in repair_data['source_quotations'][0]
+    assert 'Only owners' not in answer.answer
+    if repaired:
+        assert 'inferred link' in answer.answer and 'PKCE' in answer.answer
+    else:
+        assert answer.answer==UNSUPPORTED_EVIDENCE and not answer.citations
+
+
+def test_reason_question_does_not_replace_explanatory_text_with_a_recorded_link():
+    quote='The decision was to retry because a transient outage could lose an event.'
+    source=AssistantEvidence('E1','Issue:42','Decision',quote,
+        graph_facts=('Indexed graph link (agent-inferred): "Worker" --DECIDED_IN--> "Decision".',))
+    assert quote_options(source,'Why did Horizon change?') == [quote]
+
+
+def test_extractive_repair_cannot_sneak_in_an_unverified_paraphrase():
+    edge={'source':'PullRequest:7','target':'Issue:42','type':'DECIDED_IN','origin':'agent'}
+    source=AssistantEvidence('E1','Issue:42','OAuth decision','Use PKCE for browser login.',path=(edge,))
+    checks=[]
+    def bad_draft(request):
+        return httpx.Response(200,json={'done':True,'message':{'content':json.dumps({'paragraphs':[{
+            'text':'Only owners can use browser login.','citation_ids':['E1']}]})}})
+    def check(request):
+        checks.append(request)
+        return httpx.Response(200,json={'done':True,'message':{'content':'{"supported":false}'}})
+    answer=run(lambda request:httpx.Response(200,json=model_response()),retriever=Retriever((source,)),
+        synthesis=bad_draft,check=check)
+    assert answer.answer==UNSUPPORTED_EVIDENCE and not answer.citations
+    assert len(checks)==1  # Repair rejected in code before calling the model checker.
+
+
+def test_dense_graph_metadata_preserves_source_text_and_citation_paths_within_budget():
+    edge={'source':'Issue:1','target':'Issue:2','source_title':'A'*80,'target_title':'B'*80,
+          'type':'DECIDED_IN','origin':'agent','confidence':'0.99','evidence':'Reason. '*30}
+    fact='Indexed graph link (agent-inferred): "'+'A'*80+'" --DECIDED_IN--> "'+'B'*80+'".'
+    sources=tuple(AssistantEvidence(f'E{i}',f'Issue:{i}','Title'*40,'Readable decision text. '*200,
+        path=(edge,edge),relationships=(edge,edge),graph_facts=(fact,fact)) for i in range(8))
+    items=bounded_evidence(sources)
+    assert len(items)==8
+    assert all(len(item.content)>=200 for item in items)
+    assert all(item.path==(edge,edge) for item in items)
+    assert len(json.dumps([model_context(item) for item in items],ensure_ascii=False))<=MAX_CONTEXT_CHARS
+
+
 def test_how_question_includes_operational_context_beyond_an_introductory_quote():
     intro = 'Jev evaluates candidate relationships between project artifacts.'
     detail = 'The Connection Agent sends candidate pairs to Jev for review.'

@@ -99,6 +99,7 @@ def test_live_answer_uses_reason_discovered_through_two_graph_hops(linked_decisi
     answer = asyncio.run(provider.answer(workspace_id=uuid.UUID(TEST_WORKSPACE_ID),
                                         question=QUESTION, history=()))
     assert 'outage' in answer.answer.casefold(), answer.answer
+    assert 'inferred link' in answer.answer.casefold(), answer.answer
     assert any(citation.node_key == DECISION for citation in answer.citations)
     assert 'storage costs' not in answer.answer.casefold()
 

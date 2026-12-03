@@ -15,6 +15,7 @@ from app.services.assistant import (
     AssistantAnswer, AssistantCitation, AssistantMessage, AssistantProviderError,
 )
 from app.services.assistant_evidence import AssistantEvidence, project_people_question, readable_source_text, search_terms
+from app.services.assistant_policy import relationship_policy
 
 MAX_CONTEXT_CHARS = 10_000
 MAX_HISTORY_CHARS = 1200
@@ -133,6 +134,22 @@ def model_context(source: AssistantEvidence) -> dict:
                "content": source.content, "graph_path": model_path(source)}
     if source.graph_facts:
         context["indexed_graph_facts"] = list(source.graph_facts)
+    if source.relationships:
+        context["relationships"] = [{key: edge.get(key, "")[:limit] for key, limit in (
+            ("source_title", 80), ("target_title", 80), ("type", 80),
+            ("origin", 20), ("confidence", 20), ("evidence", 120),
+        )} for edge in source.relationships[:2]]
+    # Dense link metadata must not crowd the answer-bearing source text out of
+    # an eight-source context. Full paths remain on server-owned citations.
+    metadata = {key: value for key, value in context.items() if key != "content"}
+    if len(json.dumps(metadata, ensure_ascii=False)) > 800:
+        context["title"] = source.title[:80]
+        context["graph_path"] = [{key: edge.get(key, "")[:limit] for key, limit in (
+            ("source_title", 32), ("target_title", 32), ("type", 48), ("origin", 20), ("confidence", 20),
+        )} for edge in source.path[:2]]
+        if source.relationships:
+            context["relationships"] = [{key: edge.get(key, "")[:48] for key in ("type", "origin", "confidence")}
+                                        for edge in source.relationships[:2]]
     return context
 
 
@@ -145,6 +162,11 @@ def bounded_evidence(items: tuple[AssistantEvidence, ...]) -> tuple[AssistantEvi
     share = (MAX_CONTEXT_CHARS - 2 - 2 * (len(items) - 1)) // len(items)
     selected = []
     for item in items:
+        reserve = min(200, len(item.content))
+        if len(json.dumps(model_context(replace(item, content="")), ensure_ascii=False)) > share - reserve:
+            item = replace(item, relationships=())
+        if len(json.dumps(model_context(replace(item, content="")), ensure_ascii=False)) > share - reserve:
+            item = replace(item, graph_facts=item.graph_facts[:1])
         def candidate(length: int) -> AssistantEvidence:
             return replace(item, content=item.content[:length])
         if len(json.dumps(model_context(candidate(0)), ensure_ascii=False)) > share:
@@ -174,6 +196,11 @@ def feature_authorship_question(question: str) -> bool:
                 and not project_people_question(question))
 
 
+def inferred_evidence(source: AssistantEvidence, quotations: list[str]) -> bool:
+    return (any(edge.get("origin") == "agent" for edge in source.path)
+            or any(quote.startswith("Indexed graph link (agent-inferred):") for quote in quotations))
+
+
 def quote_options(source: AssistantEvidence, question: str) -> list[str]:
     """Constrain quotation generation to real source fragments, not transcription."""
     terms = search_terms(question)
@@ -194,7 +221,10 @@ def quote_options(source: AssistantEvidence, question: str) -> list[str]:
         # Keep explicit assignment passages as plans; the prompt distinguishes
         # them from PR authorship and never equates authorship with sole ownership.
         parts = [part for part in parts if re.search(r"assigned owner|assigned to|implemented by|authored by|written by", part, re.IGNORECASE)]
-    for index, part in enumerate([*source.graph_facts, *parts]):
+    asks_about_links = bool(re.search(r"\b(depend\w*|referenc\w*|related|relationship\w*|links?|channels?|repl\w*|posted|sections?|belongs?|implements?)\b", question, re.IGNORECASE))
+    facts = [fact for fact in source.graph_facts
+             if fact.startswith("Indexed authorship:") or asks_about_links]
+    for index, part in enumerate([*facts, *parts]):
         text = part.strip().lstrip("-* #" if people_question else "-* ")
         if text.startswith(("#", "```", "{", "[")):
             continue
@@ -249,6 +279,7 @@ class OllamaAssistantProvider:
         if not evidence:
             return AssistantAnswer(answer=NO_EVIDENCE, citations=())
         allowed = {item.citation_id: item for item in evidence}
+        graph_policy = relationship_policy(evidence)
         schema = EvidenceSelection.model_json_schema()
         schema["$defs"]["SupportingEvidence"]["properties"]["citation_id"]["enum"] = list(allowed)
         choices = []
@@ -267,7 +298,7 @@ class OllamaAssistantProvider:
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT + (
+                {"role": "system", "content": SYSTEM_PROMPT + graph_policy + (
                     "\nPrefer indexed authorship facts for the relevant PRs. These are server-verified relationship records, not body quotations."
                     if feature_authorship_question(question) else "")},
                 # Selection is based on source text, not previous model answers.
@@ -332,14 +363,21 @@ class OllamaAssistantProvider:
                               node_key=allowed[key].node_key, path=allowed[key].path)
             for key in selected_quotes
         )
-        supports = [{"citation_id": key, "quotations": quotes, "graph_path": model_path(allowed[key])} for key, quotes in selected_quotes.items()]
+        supports = [{"citation_id": key, "quotations": quotes,
+                     **{name: value for name, value in model_context(allowed[key]).items()
+                        if name in {"graph_path", "relationships", "indexed_graph_facts"}}}
+                    for key, quotes in selected_quotes.items()]
         synthesis_schema = AnswerDraft.model_json_schema()
         synthesis_schema["$defs"]["AnswerParagraph"]["properties"]["citation_ids"]["items"]["enum"] = list(selected_quotes)
         synthesis = {
             "model": self.model, "stream": False, "think": False,
             "format": synthesis_schema,
             "messages": [
-                {"role": "system", "content": SYNTHESIS_PROMPT + (
+                {"role": "system", "content": (
+                    "Some selected sources have agent-inferred discovery links. Explicitly call those links inferred. "
+                    "Attribute the explanation to the linked document's text; do not assert that the inferred link verifies a cause.\n"
+                    if any(inferred_evidence(allowed[key], selected_quotes[key]) for key in selected_quotes) else ""
+                ) + SYNTHESIS_PROMPT + graph_policy + (
                     "\nIndexed facts establish observed GitHub PR authorship, not planned assignments, sole ownership, all contributors, personal identity, or the entire feature's authorship. Explain this distinction once. Prefer one short paragraph."
                     if feature_authorship_question(question) else "")},
                 {"role": "user", "content": json.dumps({"question": retrieval_question, "source_quotations": supports}, ensure_ascii=False)},
@@ -347,22 +385,49 @@ class OllamaAssistantProvider:
             "options": {"temperature": 0, "seed": 0, "num_ctx": 8192, "num_predict": 1024},
             "keep_alive": "5m",
         }
-        try:
-            draft = AnswerDraft.model_validate_json(await self._chat(synthesis))
+        async def draft_and_check(request, *, extractive_only=False):
+            draft = AnswerDraft.model_validate_json(await self._chat(request))
             for paragraph in draft.paragraphs:
                 if any(key not in selected_quotes for key in paragraph.citation_ids):
                     raise ValueError("Unknown explanation citation")
                 if not paragraph.text.strip() or paragraph.text.lstrip().startswith(("{", "[", "```")) or re.search(r"https?://|\[(?:E)?\d+\]|</?[a-z][^>]*>", paragraph.text, re.IGNORECASE):
                     raise ValueError("Invalid explanation presentation")
+                if extractive_only and not any(normalize_quote(paragraph.text) == normalize_quote(quote)
+                        for key in paragraph.citation_ids for quote in selected_quotes[key]):
+                    return draft, GroundingCheck(supported=False)
+                if any(inferred_evidence(allowed[key], selected_quotes[key]) for key in paragraph.citation_ids):
+                    # Origin is server-owned metadata. Do not depend on the
+                    # model remembering to disclose inferred discovery links.
+                    paragraph.text = "A source connected by an inferred link says: " + paragraph.text
             check = {
                 **synthesis, "format": GroundingCheck.model_json_schema(),
                 "messages": [
-                    {"role": "system", "content": CHECK_PROMPT},
+                    {"role": "system", "content": CHECK_PROMPT + graph_policy},
                     {"role": "user", "content": json.dumps({"question": retrieval_question, "source_quotations": supports, "proposed_answer": draft.model_dump()}, ensure_ascii=False)},
                 ],
                 "options": {"temperature": 0, "seed": 0, "num_ctx": 8192, "num_predict": 64},
             }
             grounding = GroundingCheck.model_validate_json(await self._chat(check))
+            return draft, grounding
+
+        try:
+            draft, grounding = await draft_and_check(synthesis)
+            if not grounding.supported and graph_policy:
+                # One bounded local-model repair, using the same evidence and
+                # strict verifier. No retrieval expansion or provider/graph writes.
+                repair = {**synthesis, "messages": [
+                    {"role": "system", "content":
+                        "Your prior explanation failed factual verification. Choose ONE exact offered quotation as "
+                        "the text of ONE paragraph, with its citation ID. Do not paraphrase, add names, or add a causal bridge. "
+                        "The server adds the inferred-link disclosure. Return paragraphs JSON.\n"
+                        + graph_policy},
+                    {"role": "user", "content": json.dumps({"question": retrieval_question,
+                        "source_quotations": [{"citation_id": key, "quotations": quotes,
+                            "source_title": allowed[key].title,
+                            "discovery_link_inferred": inferred_evidence(allowed[key], selected_quotes[key])}
+                            for key, quotes in selected_quotes.items()]}, ensure_ascii=False)},
+                ]}
+                draft, grounding = await draft_and_check(repair, extractive_only=True)
         except (ValueError, ValidationError) as error:
             raise AssistantProviderError("Ollama did not return a valid cited explanation") from error
         if not grounding.supported:

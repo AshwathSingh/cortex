@@ -80,6 +80,7 @@ MATCH (source)-[r]->(target)
 WHERE source.workspace_id = $workspace_id AND target.workspace_id = $workspace_id
   AND ({_label_predicate('source')}) AND ({_label_predicate('target')})
   AND {active_edge('r')}
+  AND coalesce(r.workspace_id, $workspace_id) = $workspace_id
   AND (any(label IN labels(source) WHERE label + ':' + toString(source.id) IN $keys)
        OR any(label IN labels(target) WHERE label + ':' + toString(target.id) IN $keys))
 RETURN labels(source) AS source_labels, source.id AS source_id,
@@ -87,6 +88,9 @@ RETURN labels(source) AS source_labels, source.id AS source_id,
        substring(coalesce(source.login, source.title, source.heading, source.filename, source.name, toString(source.id)), 0, 120) AS source_title,
        substring(coalesce(target.login, target.title, target.heading, target.filename, target.name, toString(target.id)), 0, 120) AS target_title,
        type(r) AS type, r.relationship_type AS relationship_type,
+       CASE type(r) WHEN 'AGENT_RELATIONSHIP' THEN 'agent'
+                    WHEN 'MANUAL_RELATIONSHIP' THEN 'manual' ELSE 'structural' END AS origin,
+       toString(r.confidence) AS confidence,
        substring(coalesce(r.evidence, r.rationale, ''), 0, 160) AS evidence
 ORDER BY head(labels(source)), source.id, head(labels(target)), target.id, type(r)
 LIMIT $limit
@@ -330,8 +334,7 @@ class Neo4jEvidenceRetriever:
                 best_score = max(row.get("score", 1) for row in candidates)
                 nodes = [row for row in candidates if row.get("score", 1) >= best_score / 2]
             keys = [node_key(row["labels"], row["props"]["id"]) for row in nodes]
-            edges = list(tx.run(RELATED_EVIDENCE, workspace_id=workspace, keys=keys,
-                                limit=MAX_ARTIFACTS * MAX_RELATIONSHIPS * 2)) if keys else []
+            edges = []  # Read metadata once after graph expansion below.
             # Preserve lexical seeds; graph discoveries occupy their own slots.
             # Paths are discovery provenance, never substitutes for source text.
             if self.expand_graph and not overview:
@@ -386,9 +389,17 @@ class Neo4jEvidenceRetriever:
             keys = [node_key(row["labels"], row["props"]["id"]) for row in nodes]
             @unit_of_work(timeout=10)
             def authors(tx):
-                return list(tx.run(AUTHORSHIP_EVIDENCE, workspace_id=workspace, keys=keys,
-                                   limit=MAX_GRAPH_EVIDENCE * MAX_RELATIONSHIPS))
-            authorships = session.execute_read(authors) if keys else []
+                authorships = list(tx.run(AUTHORSHIP_EVIDENCE, workspace_id=workspace, keys=keys,
+                                         limit=MAX_GRAPH_EVIDENCE * MAX_RELATIONSHIPS))
+                # Include context for graph-discovered artifacts too, not just
+                # lexical seeds. Endpoints and the edge are workspace-scoped.
+                context = list(tx.run(RELATED_EVIDENCE, workspace_id=workspace, keys=keys,
+                                      limit=MAX_GRAPH_EVIDENCE * MAX_RELATIONSHIPS * 2))
+                return authorships, context
+            if keys:
+                authorships, edges = session.execute_read(authors)
+            else:
+                authorships = []
         result = []
         for row in nodes:
             key = node_key(row["labels"], row["props"]["id"])
@@ -404,6 +415,8 @@ class Neo4jEvidenceRetriever:
                                       "source_title": (edge.get("source_title") or source)[:120],
                                       "target_title": (edge.get("target_title") or target)[:120],
                                       "type": (edge["relationship_type"] or edge["type"])[:100],
+                                      "origin": edge.get("origin") or "structural",
+                                      "confidence": edge.get("confidence") or "",
                                       "evidence": (edge["evidence"] or "")[:160]})
                 if len(relationships) >= MAX_RELATIONSHIPS:
                     break
@@ -413,6 +426,14 @@ class Neo4jEvidenceRetriever:
                 f'Indexed authorship: {title[:200]} was authored by GitHub account {str(author["author"])[:120]}.'
                 for author in authorships if author.get("author")
                 and node_key(author["labels"], author["id"]) == key))[:MAX_RELATIONSHIPS]
+            # A citable record says that this link exists in the index. It is
+            # deliberately labelled by origin, never rewritten as a proven
+            # real-world dependency, decision, implementation, or agreement.
+            recorded_links = tuple(
+                f'Indexed graph link ({"agent-inferred" if edge["origin"] == "agent" else "user-recorded" if edge["origin"] == "manual" else "structural"}): '
+                f'"{edge["source_title"][:80]}" --{edge["type"][:60]}--> "{edge["target_title"][:80]}".'
+                for edge in relationships if edge["type"] != "AUTHORED")
+            facts = (*facts, *recorded_links)[:MAX_RELATIONSHIPS]
             excerpt_terms = [*terms, "team members", "workload distribution", "developer name"] if people_question else terms
             result.append(AssistantEvidence(citation_id=f"E{len(result) + 1}", node_key=key,
                           title=title[:200], content=evidence_excerpt(row["props"].get("body") or "", excerpt_terms),

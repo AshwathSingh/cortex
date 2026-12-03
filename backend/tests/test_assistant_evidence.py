@@ -64,6 +64,27 @@ def test_authorship_facts_follow_real_workspace_scoped_edges_and_disappear_when_
     assert retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Who implemented the queue?')[0].graph_facts == ()
 
 
+@pytest.mark.integration
+def test_message_poster_channel_and_active_link_metadata_are_citable_and_scoped(graph,neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run('''
+        CREATE (m:Message {workspace_id:$ws,id:'policy/message',title:'Threadneedle',body:'The retry queue persists receipts.'})
+        CREATE (a:Author {workspace_id:$ws,id:'policy/author',login:'message-dev'})
+        CREATE (c:Channel {workspace_id:$ws,id:'policy/channel',name:'delivery'})
+        CREATE (a)-[:POSTED]->(m)
+        CREATE (m)-[:IN_CHANNEL]->(c)
+        CREATE (foreign:Issue {workspace_id:$ws,id:39100,title:'Foreign edge',body:'Must not enter context.'})
+        CREATE (m)-[:MANUAL_RELATIONSHIP {workspace_id:$other,relationship_type:'PRIVATE_LINK'}]->(foreign)
+        CREATE (m)-[:AGENT_RELATIONSHIP {status:'pending_review',relationship_type:'PENDING_LINK'}]->(foreign)
+        ''',ws=TEST_WORKSPACE_ID,other=TEST_WORKSPACE_ID_B).consume()
+    result=Neo4jEvidenceRetriever(lambda:neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Threadneedle')
+    assert len(result)==1
+    assert {edge['type'] for edge in result[0].relationships}=={'POSTED','IN_CHANNEL'}
+    assert all(edge['origin']=='structural' for edge in result[0].relationships)
+    assert any('message-dev' in fact and 'POSTED' in fact for fact in result[0].graph_facts)
+    assert any('delivery' in fact and 'IN_CHANNEL' in fact for fact in result[0].graph_facts)
+
+
 def test_retriever_assigns_citation_ids_and_caps_content():
     driver = Driver()
     result = Neo4jEvidenceRetriever(lambda: driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID), "OAuth")
