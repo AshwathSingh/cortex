@@ -162,6 +162,70 @@ def test_reanalysis_with_a_different_type_replaces_the_edge_not_duplicates_it(gr
     assert edges[0]["status"] == "active" and edges[0]["confidence"] == 0.9
 
 
+def test_reanalysis_that_reverses_direction_repoints_the_edge_not_duplicates_it(graph):
+    """Regression (issue #57): a same-type verdict that reverses the pair's
+    endpoints must repoint the one edge in Neo4j, not leave it stuck in the
+    stale direction (or duplicate it) just because the type name is unchanged."""
+    seed(graph.driver)
+    a, fake = agent(graph.driver, 0.9)
+    a.run(WS)
+    (edge,) = agent_edges(graph)
+    assert edge["relationship_type"] == "IMPLEMENTS"
+    old_id = edge["id"]
+    with graph.driver.session() as s:
+        first_source = s.run(
+            "MATCH (src)-[r:AGENT_RELATIONSHIP {id: $id}]->() RETURN labels(src)[0] AS label",
+            id=old_id,
+        ).single()["label"]
+
+    with graph.driver.session() as s:  # force re-analysis
+        s.run("MATCH (n {workspace_id: $ws}) REMOVE n.analysis_hash", ws=WS).consume()
+    fake.answer = lambda state, q: {"IMPLEMENTS:ab": 0.2, "IMPLEMENTS:ba": 0.95}  # same type, other side wins now
+    a.run(WS)
+
+    edges = agent_edges(graph)
+    assert len(edges) == 1, "a direction reversal must replace the edge, not duplicate it"
+    assert edges[0]["relationship_type"] == "IMPLEMENTS" and edges[0]["id"] != old_id
+    assert edges[0]["status"] == "active" and edges[0]["confidence"] == 0.95
+    with graph.driver.session() as s:
+        new_source = s.run(
+            "MATCH (src)-[r:AGENT_RELATIONSHIP {id: $id}]->() RETURN labels(src)[0] AS label",
+            id=edges[0]["id"],
+        ).single()["label"]
+    assert new_source != first_source, "the edge's source/target must have swapped"
+
+
+def test_reanalysis_that_reverses_direction_promotes_pending_in_new_direction(graph):
+    """A pending edge whose re-analysis reverses direction and now clears the
+    threshold must go active pointing the new way, not the stale one."""
+    seed(graph.driver)
+    a, fake = agent(graph.driver, 0.5)
+    a.run(WS)
+    (edge,) = agent_edges(graph)
+    assert edge["status"] == "pending_review"
+    old_id = edge["id"]
+    with graph.driver.session() as s:
+        first_source = s.run(
+            "MATCH (src)-[r:AGENT_RELATIONSHIP {id: $id}]->() RETURN labels(src)[0] AS label",
+            id=old_id,
+        ).single()["label"]
+
+    with graph.driver.session() as s:
+        s.run("MATCH (n {workspace_id: $ws}) REMOVE n.analysis_hash", ws=WS).consume()
+    fake.answer = lambda state, q: {"IMPLEMENTS:ab": 0.1, "IMPLEMENTS:ba": 0.9}
+    a.run(WS)
+
+    edges = agent_edges(graph)
+    assert len(edges) == 1
+    assert edges[0]["status"] == "active" and edges[0]["confidence"] == 0.9
+    with graph.driver.session() as s:
+        new_source = s.run(
+            "MATCH (src)-[r:AGENT_RELATIONSHIP {id: $id}]->() RETURN labels(src)[0] AS label",
+            id=edges[0]["id"],
+        ).single()["label"]
+    assert new_source != first_source
+
+
 def test_workspaces_are_isolated(graph):
     seed(graph.driver, WS)
     seed(graph.driver, TEST_WORKSPACE_ID_B)

@@ -194,8 +194,15 @@ class ConnectionAgent:
                 summary.pending += routed == "pending_review"
             return
         assert existing is not None  # "update" / "promote" only come from a hit above
+        # Same type alone isn't enough: a directional type (e.g. IMPLEMENTS) can
+        # reverse endpoints between analyses while keeping the same name, and
+        # update_agent_edge only refreshes confidence/evidence, never endpoints.
+        reversed_direction = (
+            rel.RELATIONSHIP_TYPES[verdict.relationship_type].directional
+            and existing[3] != verdict.a_is_source
+        )
         with write_guard():
-            if existing[2] == verdict.relationship_type:
+            if existing[2] == verdict.relationship_type and not reversed_direction:
                 mutations.update_agent_edge(
                     self.driver,
                     ws,

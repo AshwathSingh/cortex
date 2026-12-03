@@ -188,7 +188,7 @@ class MemStore:
         pair = frozenset((a, b))
         for e in self.edges.values():
             if frozenset((e["source"], e["target"])) == pair:
-                return (e["id"], e["status"], e["type"])
+                return (e["id"], e["status"], e["type"], e["source"] == a)
         return None
 
 
@@ -309,6 +309,43 @@ def test_reanalysis_with_a_different_type_retypes_in_place_not_a_duplicate(mem):
     assert len(store.edges) == 1, "a type change must retype the one edge, not add a second"
     (edge,) = store.edges.values()
     assert edge["type"] == "RELATED_TO" and edge["status"] == "active"
+
+
+def test_same_type_reversal_retypes_direction_not_just_confidence(mem):
+    """Regression (issue #57): a same-type verdict that reverses the pair's
+    endpoints must repoint the edge, not just refresh confidence/evidence on
+    the stale direction."""
+    store, fake, agent = mem(PAIR, says(0.9, key="IMPLEMENTS:ab"))
+    agent.run(WS)
+    (edge,) = store.edges.values()
+    assert (edge["source"], edge["target"]) == ("Issue:1", "Issue:2")
+
+    store.artifacts["Issue:1"] = art(1, "Fix login crash", "Closes #2, edited text")
+    fake.answer = says(0.95, key="IMPLEMENTS:ba")
+    agent.run(WS)
+
+    assert len(store.edges) == 1, "a direction reversal must replace the one edge, not add a second"
+    (edge,) = store.edges.values()
+    assert (edge["source"], edge["target"], edge["type"], edge["status"]) == \
+        ("Issue:2", "Issue:1", "IMPLEMENTS", "active")
+    assert edge["confidence"] == 0.95
+
+
+def test_same_type_reversal_while_pending_promotes_in_the_new_direction(mem):
+    """A pending-review edge whose re-analysis reverses direction and now
+    clears the threshold must promote under the *new* direction."""
+    store, fake, agent = mem(PAIR, says(0.5, key="IMPLEMENTS:ab"))
+    agent.run(WS)
+    (edge,) = store.edges.values()
+    assert (edge["source"], edge["target"], edge["status"]) == ("Issue:1", "Issue:2", "pending_review")
+
+    store.artifacts["Issue:1"] = art(1, "Fix login crash", "Closes #2, edited text")
+    fake.answer = says(0.9, key="IMPLEMENTS:ba")
+    agent.run(WS)
+
+    assert len(store.edges) == 1
+    (edge,) = store.edges.values()
+    assert (edge["source"], edge["target"], edge["status"]) == ("Issue:2", "Issue:1", "active")
 
 
 def test_type_change_never_downgrades_an_already_active_edge(mem):

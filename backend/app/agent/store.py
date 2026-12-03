@@ -41,12 +41,14 @@ def _existing_for_pair_query(a_label: str, b_label: str) -> str:
     # (or a different direction) for a pair must find the pair's one existing
     # edge by its endpoints, not by a dedup_key that embeds the *old* type --
     # otherwise it would never match and a duplicate edge would be created
-    # alongside the stale one.
+    # alongside the stale one. ``a_is_source`` lets the caller detect a same-type
+    # reversal, which ``status``/``relationship_type`` alone can't reveal.
     return f"""
 MATCH {_match(a_label, "a")}, {_match(b_label, "b")}
 MATCH (a)-[r:{AGENT_EDGE_TYPE}]-(b)
 WHERE r.workspace_id = $ws
-RETURN r.id AS id, r.status AS status, r.relationship_type AS relationship_type
+RETURN r.id AS id, r.status AS status, r.relationship_type AS relationship_type,
+       startNode(r) = a AS a_is_source
 LIMIT 1
 """
 
@@ -119,16 +121,20 @@ class Neo4jStore:
                 query, ws=ws, a_id=_typed_id(a_raw), b_id=_typed_id(b_raw)).single())
         return record is not None
 
-    def existing_edge_for_pair(self, workspace_id: str, a_key: str, b_key: str) -> tuple[str, str, str] | None:
+    def existing_edge_for_pair(self, workspace_id: str, a_key: str, b_key: str) -> tuple[str, str, str, bool] | None:
         """Any agent edge already linking this pair, in either direction and
-        whatever its type -- see ``_existing_for_pair_query``."""
+        whatever its type -- see ``_existing_for_pair_query``. The last element
+        is whether ``a_key`` is the edge's current source."""
         ws = normalise_workspace_id(workspace_id)
         (a_label, a_raw), (b_label, b_raw) = parse_key(a_key), parse_key(b_key)
         query = _existing_for_pair_query(a_label, b_label)
         with self.driver.session() as session:
             record = session.execute_read(lambda tx: tx.run(
                 query, ws=ws, a_id=_typed_id(a_raw), b_id=_typed_id(b_raw)).single())
-        return (record["id"], record["status"], record["relationship_type"]) if record else None
+        return (
+            (record["id"], record["status"], record["relationship_type"], record["a_is_source"])
+            if record else None
+        )
 
     def list_suggestions(self, workspace_id: str, limit: int = 200) -> list[dict[str, Any]]:
         ws = normalise_workspace_id(workspace_id)
