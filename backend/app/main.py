@@ -12,6 +12,7 @@ from app.api import (
     health,
     ingest,
     invites,
+    jira,
     members,
     roles,
     source_failures,
@@ -20,6 +21,7 @@ from app.api import (
     workspaces,
 )
 from app.agent import events as agent_events
+from app.jira import scheduler as jira_scheduler
 from app.config import settings
 from app.db.neo4j_driver import close_driver
 from app.db.postgres import dispose_engine
@@ -33,7 +35,9 @@ async def lifespan(app: FastAPI):
     agent_events.configure(
         agent_events.default_factory if settings.connection_agent_enabled else None
     )
+    jira_scheduler.start_scheduler()
     yield
+    jira_scheduler.stop_scheduler()
     close_driver()
     dispose_engine()
 
@@ -62,6 +66,7 @@ app.include_router(uploads.router)
 app.include_router(graph_comments.router)
 app.include_router(source_failures.router)
 app.include_router(connections.router)
+app.include_router(jira.router)
 
 
 @app.get("/health")

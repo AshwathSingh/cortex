@@ -36,6 +36,8 @@ GRAPH_LABELS: tuple[str, ...] = (
     "DocumentSection",
     "Channel",
     "Message",
+    # US-13: Jira issues. Prefixed string ids (``jira/<issue id>``).
+    "JiraIssue",
 )
 
 # Ceilings so one enormous workspace cannot stall the browser or the API. The
@@ -215,6 +217,15 @@ ORDER BY source_ref
 """
 
 
+# Jira, likewise grouped on ``source_ref`` (the site URL ``data_sources`` keys on).
+JIRA_SOURCES_QUERY = """
+MATCH (i:JiraIssue)
+WHERE i.workspace_id = $workspace_id AND i.source_ref IS NOT NULL
+RETURN i.source_ref AS source_ref, count(i) AS issues
+ORDER BY source_ref
+"""
+
+
 @dataclass
 class GraphPayload:
     """What the endpoint serialises. Keys are stable; the frontend builds on them."""
@@ -291,6 +302,8 @@ def _display_title(label: str, props: dict[str, Any]) -> str:
     if label == "Channel":
         name = props.get("name")
         return f"#{name}" if name else str(props.get("id"))
+    if label == "JiraIssue":
+        return str(props.get("title") or props.get("key") or props.get("id"))
     if label == "Message":
         body = " ".join((props.get("body") or "").split())
         if not body:
@@ -401,14 +414,17 @@ def fetch_source_summaries(
     """
     workspace = normalise_workspace_id(workspace_id)
 
-    def work(tx) -> tuple[list, list, list]:
+    def work(tx) -> tuple[list, list, list, list]:
         repos = list(tx.run(SOURCES_QUERY, workspace_id=workspace))
         uploads = list(tx.run(UPLOAD_SOURCES_QUERY, workspace_id=workspace))
         chats = list(tx.run(CHAT_SOURCES_QUERY, workspace_id=workspace))
-        return repos, uploads, chats
+        jira = list(tx.run(JIRA_SOURCES_QUERY, workspace_id=workspace))
+        return repos, uploads, chats, jira
 
     with driver.session() as session:
-        repo_records, upload_records, chat_records = session.execute_read(work)
+        repo_records, upload_records, chat_records, jira_records = (
+            session.execute_read(work)
+        )
 
     summaries = [
         SourceSummaryPayload(
@@ -439,6 +455,15 @@ def fetch_source_summaries(
             total_items=int(record["channels"]) + int(record["messages"]),
         )
         for record in chat_records
+    )
+    summaries.extend(
+        SourceSummaryPayload(
+            repo=str(record["source_ref"]),
+            issues=int(record["issues"]),
+            total_items=int(record["issues"]),
+            kind="jira",
+        )
+        for record in jira_records
     )
     summaries.sort(key=lambda summary: (summary.repo.lower(), summary.repo))
     return summaries

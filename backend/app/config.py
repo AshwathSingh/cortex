@@ -100,6 +100,9 @@ class Settings(BaseSettings):
     jev_timeout_ms: int = Field(default=20_000, gt=0)
     jev_max_retries: int = Field(default=3, ge=0, le=10)
 
+    # Jira Cloud: scheduled sync; 0 disables the scheduler.
+    jira_sync_interval_minutes: int = Field(default=15, ge=0, le=1440)
+
     # Connection Agent routing (US-23). > threshold: active edge; between the
     # floor and the threshold: pending_review; below the floor: discarded. The
     # scores are estimates, not verification; auto-added edges remain inferred.

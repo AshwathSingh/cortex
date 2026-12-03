@@ -25,6 +25,7 @@ recorded against the source before the error leaves the handler.
 
 import uuid
 from collections.abc import Iterator
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 from neo4j import Driver
@@ -32,6 +33,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
+from app.api.jira import get_jira_client_builder, open_jira_client
 from app.api.sources import ChatKind, get_chat_client_builder, require_connection
 from app.config import settings
 from app.db.neo4j_driver import get_driver
@@ -51,6 +53,12 @@ from app.sources.base import (
 )
 from app.sources.discord import DiscordAdapter
 from app.sources.github import GitHubAdapter
+from app.services.jira_connections import (
+    build_jira_adapter,
+    finish_jira_sync,
+    set_jira_status,
+    status_for_error,
+)
 from app.sources.pipeline import (
     GraphUnavailable,
     IngestionOutcome,
@@ -280,3 +288,66 @@ def ingest_discord(
     client_builder=Depends(get_chat_client_builder),
 ) -> ChatIngestResponse:
     return _chat_ingest("discord", body, user, session, driver, client_builder)
+
+
+class JiraIngestRequest(BaseModel):
+    workspace_id: uuid.UUID
+    #: Re-read every issue instead of only those updated since the last sync.
+    full: bool = False
+
+
+class JiraIngestResponse(BaseModel):
+    site: str
+    issues: int
+
+
+@router.post("/jira", response_model=JiraIngestResponse)
+def ingest_jira(
+    body: JiraIngestRequest,
+    user: CurrentUser,
+    session: DbSession,
+    driver: Driver = Depends(get_neo4j),
+    build_client=Depends(get_jira_client_builder),
+) -> JiraIngestResponse:
+    """Initial import of the selected projects' issues (US-13)."""
+    load_workspace_for_user(
+        session, user, body.workspace_id, permission=Permission.SOURCES_WRITE
+    )
+    client, connection = open_jira_client(session, body.workspace_id, build_client)
+    try:
+        adapter = build_jira_adapter(connection, client, full=body.full)
+    except InvalidSourceRef as e:
+        client.close()
+        raise HTTPException(status_code=422, detail=str(e))
+
+    project_keys = list(connection.selected_project_keys or [])
+    started = datetime.now(timezone.utc)
+    try:
+        outcome = _ingest(
+            adapter,
+            driver,
+            session,
+            workspace_id=body.workspace_id,
+            external_ref=adapter.external_ref,
+            user=user,
+        )
+    except HTTPException as error:
+        # The caller's own session was already accepted above, so a 401 here is
+        # Jira rejecting the stored token. Sent as 401 the web client would sign
+        # the user out, so it goes out as a bad gateway with the same wording.
+        # `_ingest` raises this HTTPException from inside `except SourceError`,
+        # so Python's implicit chaining leaves the original error on
+        # `__context__`; reuse the same status mapping the scheduler uses
+        # instead of re-deriving it from the already-collapsed HTTP code.
+        cause = error.__context__
+        if isinstance(cause, SourceError):
+            set_jira_status(session, body.workspace_id, status_for_error(cause))
+        if error.status_code == 401:
+            raise HTTPException(status_code=502, detail=error.detail)
+        raise
+    # Only reached on success (failures raise above), so the cursor never moves
+    # past data that was not imported.
+    finish_jira_sync(session, connection, started, project_keys)
+    return JiraIngestResponse(
+        site=outcome.display_ref, issues=outcome.counts.get("issues", 0)
+    )

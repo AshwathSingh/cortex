@@ -94,7 +94,17 @@ const DISCORD: SourceKindMeta = {
   countColumns: CHAT_COLUMNS,
 };
 
+const JIRA: SourceKindMeta = {
+  noun: "Jira site",
+  // The reference is the site URL, which is what a reader recognises.
+  title: (source) => source.repo.replace(/^https:\/\//, ""),
+  href: (source) => source.repo,
+  destination: "Jira",
+  countColumns: [{ label: "Issues", value: (source) => source.issues }, INDEXED],
+};
+
 const KINDS: Record<string, SourceKindMeta> = {
+  jira: JIRA,
   github: GITHUB,
   upload: UPLOAD,
   slack: SLACK,

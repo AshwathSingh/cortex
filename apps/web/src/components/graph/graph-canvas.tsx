@@ -32,6 +32,8 @@ export const NODE_COLOURS: Record<GraphNodeType, string> = {
   DocumentSection: "#9fb0c9",
   Channel: "#5fd4c4",
   Message: "#e894b8",
+  // US-13. Coral, away from the amber GitHub issue it is easily confused with.
+  JiraIssue: "#f0786a",
 };
 
 export type NodeShape =
@@ -57,6 +59,8 @@ export const NODE_SHAPES: Record<GraphNodeType, NodeShape> = {
   // Seven types need seven silhouettes, so chat took the two new ones.
   Channel: "pentagon",
   Message: "triangle-down",
+  // Same silhouette as a pull request; the colour tells them apart.
+  JiraIssue: "square",
 };
 
 /**
@@ -506,6 +510,11 @@ export function GraphCanvas({
         ),
         Channel: cssValue(styles, "--cortex-graph-channel", NODE_COLOURS.Channel),
         Message: cssValue(styles, "--cortex-graph-message", NODE_COLOURS.Message),
+        JiraIssue: cssValue(
+          styles,
+          "--cortex-graph-jira-issue",
+          NODE_COLOURS.JiraIssue,
+        ),
       };
       const edgeColour = cssValue(
         styles,

@@ -30,6 +30,7 @@ from neo4j import Driver
 KIND_GITHUB = "github"
 KIND_SLACK = "slack"
 KIND_DISCORD = "discord"
+KIND_JIRA = "jira"
 
 
 class SourceError(Exception):
@@ -86,6 +87,10 @@ class FetchedSource:
     #: adapter wants them. Never serialised into a response -- ``counts`` is the
     #: part the caller sees.
     payloads: dict[str, list[Any]] = field(default_factory=dict)
+    #: False when the read found nothing to write (an incremental sync with no
+    #: updates), so the pipeline skips waking the Connection Agent, which would
+    #: otherwise re-read the whole workspace for nothing.
+    changed: bool = True
 
 
 class SourceAdapter(ABC):

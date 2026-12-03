@@ -11,6 +11,7 @@ import {
   type RemovalTarget,
 } from "@/components/sources/remove-source-modal";
 import { ChatConnections } from "@/components/sources/chat-connections";
+import { JiraConnect } from "@/components/sources/jira-connect";
 import { SourceFailureList } from "@/components/sources/source-failures";
 import { SourceStatus } from "@/components/sources/source-status";
 import { DocumentUpload } from "@/components/uploads/document-upload";
@@ -259,19 +260,21 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
    * limit, so every button is disabled while any source in the workspace is
    * PENDING -- including one somebody else started, which the poll reports.
    */
-  async function resync(repo: string) {
+  async function resync(repo: string, kind: "github" | "jira" = "github") {
     const controller = new AbortController();
     resyncControllerRef.current = controller;
     setSyncError(null);
     setSyncingRepo(repo);
 
     try {
-      await apiRequest<IngestResult>("/api/ingest/github", {
+      // A Jira site syncs from its stored connection, so it sends no URL.
+      await apiRequest<IngestResult>(`/api/ingest/${kind}`, {
         method: "POST",
-        body: JSON.stringify({
-          repo_url: githubUrl(repo),
-          workspace_id: workspaceId,
-        }),
+        body: JSON.stringify(
+          kind === "jira"
+            ? { workspace_id: workspaceId }
+            : { repo_url: githubUrl(repo), workspace_id: workspaceId },
+        ),
         signal: controller.signal,
       });
     } catch (requestError) {
@@ -511,6 +514,18 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                         Re-sync
                       </Button>
                     ) : null}
+                    {canAddSources && source.kind === "jira" ? (
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="muted"
+                        aria-label={`Sync ${title} now`}
+                        onClick={() => void resync(source.repo, "jira")}
+                        disabled={isSyncing || source.status === "PENDING"}
+                      >
+                        Sync now
+                      </Button>
+                    ) : null}
                     {canAddSources && isChatKind(source.kind) ? (
                       <Button
                         type="button"
@@ -531,7 +546,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                       </Button>
                     ) : null}
                     {canAddSources &&
-                    ["github", "upload", "slack", "discord"].includes(
+                    ["github", "upload", "jira", "slack", "discord"].includes(
                       source.kind,
                     ) ? (
                       <Button
@@ -578,10 +593,16 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
         />
       ) : null}
       {state.kind !== "loading" && !isWorkspaceLoading && canAddSources ? (
-        <ChatConnections
-          workspaceId={workspaceId}
-          onIngested={() => setRequestVersion((version) => version + 1)}
-        />
+        <>
+          <JiraConnect
+            workspaceId={workspaceId}
+            onIngested={() => setRequestVersion((version) => version + 1)}
+          />
+          <ChatConnections
+            workspaceId={workspaceId}
+            onIngested={() => setRequestVersion((version) => version + 1)}
+          />
+        </>
       ) : null}
       {removalTarget ? (
         <RemoveSourceModal
