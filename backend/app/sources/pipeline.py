@@ -223,7 +223,8 @@ def run_ingestion(
     session.commit()
     # US-23: queue relationship discovery. Fire-and-forget and never raises, so
     # ingestion has already succeeded whatever the agent does.
-    emit_artifact_ingested(workspace_id)
+    if fetched.changed:
+        emit_artifact_ingested(workspace_id)
     return IngestionOutcome(
         external_ref=fetched.external_ref,
         display_ref=fetched.display_ref,

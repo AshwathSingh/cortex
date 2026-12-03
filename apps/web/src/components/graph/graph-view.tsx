@@ -77,6 +77,12 @@ const NODE_TYPES: {
     colour: "var(--cortex-graph-message)",
     shapeClass: "[clip-path:polygon(0%_0%,100%_0%,50%_100%)]",
   },
+  {
+    type: "JiraIssue",
+    label: "Jira issue",
+    colour: "var(--cortex-graph-jira-issue)",
+    shapeClass: "rounded-[2px]",
+  },
 ];
 
 const ALL_NODE_TYPES = NODE_TYPES.map(({ type }) => type);

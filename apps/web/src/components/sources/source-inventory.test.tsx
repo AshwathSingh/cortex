@@ -104,6 +104,8 @@ function mockFetch(status: number, body: unknown) {
     Promise.resolve(
       String(input).endsWith("/sources")
         ? jsonResponse(body, status)
+        : String(input).endsWith("/jira")
+          ? jsonResponse(null)
         : jsonResponse(
             String(input).endsWith("/sources/options") ? SOURCE_OPTIONS : [],
           ),
@@ -141,6 +143,8 @@ function mockApi(
     }
     if (String(input).endsWith("/sources/options"))
       return Promise.resolve(jsonResponse(SOURCE_OPTIONS));
+    // No Jira connection; `JiraConnect` has its own tests.
+    if (String(input).endsWith("/jira")) return Promise.resolve(jsonResponse(null));
     // Everything else the page reads -- chat connections, failure polling --
     // answers empty; each has tests of its own.
     if (!String(input).endsWith("/sources"))
@@ -313,7 +317,11 @@ describe("SourceInventory", () => {
       if (!String(input).endsWith("/sources")) {
         return Promise.resolve(
           jsonResponse(
-            String(input).endsWith("/sources/options") ? SOURCE_OPTIONS : [],
+            String(input).endsWith("/sources/options")
+              ? SOURCE_OPTIONS
+              : String(input).endsWith("/jira")
+                ? null
+                : [],
           ),
         );
       }
@@ -466,6 +474,31 @@ describe("SourceInventory", () => {
     );
     expect(JSON.parse(String(post?.[1]?.body))).toEqual({
       repo_url: "https://github.com/openai/cortex",
+      workspace_id: WORKSPACE_ID,
+    });
+  });
+
+  it("syncs a Jira site from its stored connection, sending no URL", async () => {
+    const site = "https://acme.atlassian.net";
+    const fetchFn = mockApi([
+      [source({ repo: site, kind: "jira", issues: 5, total_items: 5 })],
+    ]);
+    renderInventory();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /sync acme.atlassian.net now/i }),
+    );
+
+    await waitFor(() =>
+      expect(fetchFn).toHaveBeenCalledWith(
+        "/api/ingest/jira",
+        expect.objectContaining({ method: "POST" }),
+      ),
+    );
+    const post = fetchFn.mock.calls.find(
+      ([url]) => String(url) === "/api/ingest/jira",
+    );
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
       workspace_id: WORKSPACE_ID,
     });
   });
@@ -633,7 +666,9 @@ it("removes a source and announces success", async () => {
               : [source()]
             : String(input).endsWith("/sources/options")
               ? SOURCE_OPTIONS
-              : [],
+              : String(input).endsWith("/jira")
+                ? null
+                : [],
         ),
       );
     }),

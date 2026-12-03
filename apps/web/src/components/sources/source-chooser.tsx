@@ -26,6 +26,14 @@ const PROVIDERS = [
     anchor: "documents",
   },
   {
+    kind: "jira",
+    title: "Jira",
+    description:
+      "Connect a Jira Cloud site with an API token to index issues and their statuses from the projects you choose.",
+    action: "Set up Jira",
+    anchor: "jira",
+  },
+  {
     kind: "slack",
     title: "Slack",
     description:

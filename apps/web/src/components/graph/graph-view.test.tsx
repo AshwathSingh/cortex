@@ -176,6 +176,7 @@ describe("GraphView inspector flow", () => {
       "Section",
       "Channel",
       "Message",
+      "Jira issue",
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -462,7 +463,7 @@ describe("GraphView artifact filters", () => {
     fireEvent.submit(screen.getByRole("search"));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/workspaces/${WORKSPACE_ID}/graph?q=graph&types=Author&types=PullRequest&types=Issue&types=Document&types=DocumentSection&types=Channel&types=Message`,
+      `/api/workspaces/${WORKSPACE_ID}/graph?q=graph&types=Author&types=PullRequest&types=Issue&types=Document&types=DocumentSection&types=Channel&types=Message&types=JiraIssue`,
       expect.objectContaining({ credentials: "same-origin" }),
     ));
     await waitFor(() => expect(screen.getByTestId("highlighted-node-keys")).toHaveTextContent(
@@ -530,7 +531,7 @@ describe("GraphView artifact filters", () => {
     expect(screen.getByRole("button", { name: "Clear search" })).toBeInTheDocument();
     fireEvent.submit(screen.getByRole("search"));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
-      `/api/workspaces/${WORKSPACE_ID}/graph?q=graph&types=Author&types=PullRequest&types=Issue&types=Document&types=DocumentSection&types=Channel&types=Message`,
+      `/api/workspaces/${WORKSPACE_ID}/graph?q=graph&types=Author&types=PullRequest&types=Issue&types=Document&types=DocumentSection&types=Channel&types=Message&types=JiraIssue`,
       expect.anything(),
     ));
 

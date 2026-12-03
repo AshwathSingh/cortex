@@ -313,6 +313,7 @@ def read_graph_node_details(
         "DocumentSection",
         "Channel",
         "Message",
+        "JiraIssue",
     ],
     node_id: str,
     user: CurrentUser,
@@ -406,7 +407,7 @@ def create_graph_edge(
 
 
 class SourceRemovalRequest(BaseModel):
-    kind: Literal["github", "upload", "slack", "discord"]
+    kind: Literal["github", "upload", "jira", "slack", "discord"]
     external_ref: str = Field(min_length=1, max_length=512)
     channel_id: str | None = Field(default=None, min_length=1, max_length=512)
 
@@ -424,6 +425,21 @@ def delete_workspace_source(
     load_workspace_for_user(session, user, workspace_id, permission=Permission.SOURCES_WRITE)
     if body.channel_id and body.kind not in ("slack", "discord"):
         raise HTTPException(status_code=422, detail="Only chat sources have channels.")
+    if body.kind == "jira":
+        # This generic, no-preview modal is for one-off cleanup of a *stale*
+        # Jira source (e.g. leftovers from a site the workspace reconnected
+        # away from). The currently-connected site's data is a destructive,
+        # whole-connection removal and must go through the dedicated
+        # DELETE /workspaces/{id}/jira?remove_data=true flow, which previews
+        # the artifact/edge count and requires typed confirmation.
+        from app.services.jira_connections import get_jira_connection
+
+        row = get_jira_connection(session, workspace_id)
+        if row is not None and row.status != "disconnected" and row.site_url == body.external_ref:
+            raise HTTPException(
+                status_code=409,
+                detail="This is the connected Jira site. Use Disconnect in the Jira panel to remove its data.",
+            )
     try:
         remove_source(session, driver, workspace_id, body.kind, body.external_ref, body.channel_id, actor=f"user:{user.id}")
     except SourceChanged as error:

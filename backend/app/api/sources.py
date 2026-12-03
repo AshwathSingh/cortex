@@ -430,7 +430,7 @@ def read_channels(
 
 
 class SourceOption(BaseModel):
-    kind: Literal["github", "upload", "slack", "discord"]
+    kind: Literal["github", "upload", "jira", "slack", "discord"]
     available: bool
     reason: str | None = None
 
@@ -459,6 +459,13 @@ def read_source_options(
         providers=[
             SourceOption(kind="github", available=True),
             SourceOption(kind="upload", available=True),
+            SourceOption(
+                kind="jira",
+                available=bool(settings.token_encryption_key),
+                reason=None
+                if settings.token_encryption_key
+                else "Jira is not configured on this server. Ask the person who manages Cortex to enable it.",
+            ),
             SourceOption(
                 kind="slack",
                 available=settings.slack_configured,
