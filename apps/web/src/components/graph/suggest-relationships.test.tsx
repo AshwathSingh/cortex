@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SuggestRelationships } from "./suggest-relationships";
@@ -78,4 +78,39 @@ it('cannot start when disabled or there are no candidates',async()=>{
   await user.click(screen.getByRole('button',{name:'Suggest relationships'}));
   expect(await screen.findByText(/No new candidate relationships/)).toBeInTheDocument();
   expect(screen.getByRole('button',{name:'Start detection'})).toBeDisabled();
+});
+
+
+it.each([
+  { ...summary, detection_status: 'idle', run_id: null },
+  { ...summary, detection_status: 'complete', run_id: 'r2' },
+])('recovers when the server reports $detection_status after the acknowledged run', async (latest) => {
+  const user = userEvent.setup();
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(String(input).endsWith('/plan') ? json(plan) : json({status:'queued',run_id:'r1'}))));
+  const changed = vi.fn();
+  const view = render(<SuggestRelationships workspaceId="w" summary={summary} onChanged={changed} />);
+  await user.click(screen.getByRole('button', {name:'Suggest relationships'}));
+  await screen.findByText(/100 comparisons/);
+  await user.click(screen.getByRole('button', {name:'Start detection'}));
+  await waitFor(() => expect(changed).toHaveBeenCalled());
+  view.rerender(<SuggestRelationships workspaceId="w" summary={latest} onChanged={changed} />);
+  expect(screen.getByRole('button', {name:'Suggest relationships'})).toBeEnabled();
+  view.rerender(<SuggestRelationships workspaceId="w" summary={{...latest, detection_status:'running',run_id:'r3'}} onChanged={changed} />);
+  expect(screen.getByRole('button', {name:'Detecting relationships…'})).toBeDisabled();
+});
+
+
+it('expires the local acknowledgement when status refresh fails', async () => {
+  vi.useFakeTimers();
+  try {
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => Promise.resolve(String(input).endsWith('/plan') ? json(plan) : json({status:'queued',run_id:'r1'}))));
+    render(<SuggestRelationships workspaceId="w" summary={summary} onChanged={vi.fn()} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name:'Suggest relationships'})); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name:'Start detection'})); });
+    expect(screen.getByRole('button', {name:'Detecting relationships…'})).toBeDisabled();
+    act(() => vi.advanceTimersByTime(15_000));
+    expect(screen.getByRole('button', {name:'Suggest relationships'})).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

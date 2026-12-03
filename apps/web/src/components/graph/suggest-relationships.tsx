@@ -13,7 +13,7 @@ export function SuggestRelationships({ workspaceId, summary, onChanged }: {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [sending, setSending] = useState(false);
-  const [pendingRun, setPendingRun] = useState<string | null>(null);
+  const [pendingRun, setPendingRun] = useState<{ id: string; baseline: ConnectionSummary } | null>(null);
   const [notice, setNotice] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -21,8 +21,16 @@ export function SuggestRelationships({ workspaceId, summary, onChanged }: {
   const status = useRef<HTMLSpanElement>(null);
   const inFlight = useRef(false);
   const mounted = useRef(true);
-  const busy = sending || (pendingRun !== null && pendingRun !== summary.run_id)
+  const busy = sending || (pendingRun !== null && pendingRun.baseline === summary && pendingRun.id !== summary.run_id)
     || summary.detection_status === "queued" || summary.detection_status === "running";
+
+  // Bridge the start response to the next status refresh, never an indefinite lock.
+  // Server-side duplicate-run protection remains authoritative if polling fails.
+  useEffect(() => {
+    if (!pendingRun) return;
+    const timer = window.setTimeout(() => setPendingRun(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingRun]);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => {
@@ -49,7 +57,7 @@ export function SuggestRelationships({ workspaceId, summary, onChanged }: {
       const result = await apiRequest<{ status: "queued" | "no_changes"; run_id: string | null }>(
         `/api/workspaces/${workspaceId}/connections/detect`, { method: "POST", body: JSON.stringify({ revision: plan.revision }) });
       if (!mounted.current) return;
-      setPendingRun(result.run_id);
+      setPendingRun(result.run_id ? { id: result.run_id, baseline: summary } : null);
       setNotice(result.status === "no_changes" ? "No new candidate relationships to check." : "Detection requested. Results will appear as they are found.");
       dialog.current?.close(); setOpen(false); status.current?.focus(); onChanged();
     } catch (failure) {
