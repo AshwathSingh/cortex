@@ -31,9 +31,9 @@ def test_reimport_updates_in_place_and_removal_is_scoped(graph):
     with driver.session() as session:  # manual + pending edges, a GitHub issue
         session.run(
             """
-            MATCH (a:JiraIssue {id: 'jira/1', workspace_id: $a}),
-                  (b:JiraIssue {id: 'jira/2', workspace_id: $a}),
-                  (o:JiraIssue {id: 'jira/9', workspace_id: $a})
+            MATCH (a:JiraIssue {id: 'jira/acme.atlassian.net/1', workspace_id: $a}),
+                  (b:JiraIssue {id: 'jira/acme.atlassian.net/2', workspace_id: $a}),
+                  (o:JiraIssue {id: 'jira/other.atlassian.net/9', workspace_id: $a})
             CREATE (a)-[:MANUAL_RELATIONSHIP {workspace_id: $a}]->(b),
                    (a)-[:AGENT_RELATIONSHIP {workspace_id: $a, status: 'pending_review'}]->(o)
             """,
@@ -47,3 +47,14 @@ def test_reimport_updates_in_place_and_removal_is_scoped(graph):
     assert count(graph, n, ws=A) == 1  # the other site's issue survives
     assert count(graph, n, ws=B) == 1  # other workspace untouched
     assert count(graph, "MATCH ()-[r {workspace_id: $ws}]-() RETURN count(r)", ws=A) == 0
+
+
+def test_the_same_issue_id_on_two_sites_does_not_collide(graph):
+    """Regression (PR #56 review): switching Jira sites must not let the new
+    site's import overwrite an old site's retained issue just because Jira
+    Cloud instances reuse the same low issue ids."""
+    driver = graph.driver
+    write_jira_graph(driver, workspace_id=A, rows=[row(1, SITE)])
+    write_jira_graph(driver, workspace_id=A, rows=[row(1, OTHER_SITE)])
+    n = "MATCH (n:JiraIssue {workspace_id: $ws}) RETURN count(n)"
+    assert count(graph, n, ws=A) == 2  # same issue id, different sites -> two nodes

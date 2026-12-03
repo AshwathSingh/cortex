@@ -320,6 +320,7 @@ def ingest_jira(
         client.close()
         raise HTTPException(status_code=422, detail=str(e))
 
+    project_keys = list(connection.selected_project_keys or [])
     started = datetime.now(timezone.utc)
     try:
         outcome = _ingest(
@@ -346,7 +347,7 @@ def ingest_jira(
         raise
     # Only reached on success (failures raise above), so the cursor never moves
     # past data that was not imported.
-    finish_jira_sync(session, connection, started)
+    finish_jira_sync(session, connection, started, project_keys)
     return JiraIngestResponse(
         site=outcome.display_ref, issues=outcome.counts.get("issues", 0)
     )

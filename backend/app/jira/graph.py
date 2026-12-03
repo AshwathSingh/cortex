@@ -1,11 +1,16 @@
 """T-1.3: writing Jira issues into the graph as ``JiraIssue`` nodes.
 
-Id is ``jira/<issue.id>``: the issue id is stable when an issue moves projects
-(the key is not), and the prefix keeps it a string so ``coerce_node_id`` never
-turns it into an int (see ``app/sources/README.md``, "Graph ids"). MERGE is on
-``(id, workspace_id)``, so re-importing updates in place and two workspaces never
-share a node. ``SET +=`` overwrites every mapped property, a cleared assignee
-included, and leaves ``analysis_hash`` (the agent's) alone.
+Id is ``jira/<site host>/<issue.id>``: the issue id is stable when an issue
+moves projects (the key is not), and the prefix keeps it a string so
+``coerce_node_id`` never turns it into an int (see ``app/sources/README.md``,
+"Graph ids"). The site is part of the id -- not just a ``source_ref``
+property -- because issue ids are only unique within one Jira Cloud site:
+disconnecting and connecting a *different* site reuses the same low ids, and
+without the site in the key the new site's import would silently overwrite
+the old site's retained artifacts instead of coexisting beside them. MERGE is
+on ``(id, workspace_id)``, so re-importing updates in place and two workspaces
+never share a node. ``SET +=`` overwrites every mapped property, a cleared
+assignee included, and leaves ``analysis_hash`` (the agent's) alone.
 """
 
 import uuid
@@ -24,8 +29,9 @@ SET i += row.props
 """
 
 
-def node_id(issue_id: str | int) -> str:
-    return f"jira/{issue_id}"
+def node_id(site_url: str, issue_id: str | int) -> str:
+    site = site_url.removeprefix("https://").removeprefix("http://")
+    return f"jira/{site}/{issue_id}"
 
 
 def parse_jira_datetime(value: str | None) -> str | None:
@@ -45,9 +51,9 @@ def issue_row(
     status = fields.get("status") or {}
     url = f'{site_url}/browse/{issue["key"]}'
     return {
-        "id": node_id(issue["id"]),
+        "id": node_id(site_url, issue["id"]),
         "props": {
-            "id": node_id(issue["id"]),
+            "id": node_id(site_url, issue["id"]),
             "external_id": str(issue["id"]),
             "key": issue["key"],
             "title": f'{issue["key"]}: {fields.get("summary") or ""}'.strip(),

@@ -59,6 +59,7 @@ def sync_connection(workspace_id: uuid.UUID, *, build_client=JiraClient) -> bool
                 return False
             client = build_client(row.site_url, row.email, row.encrypted_api_token)
             adapter = build_jira_adapter(row, client)
+            project_keys = list(row.selected_project_keys or [])
             started = datetime.now(timezone.utc)
             try:
                 run_ingestion(
@@ -71,7 +72,7 @@ def sync_connection(workspace_id: uuid.UUID, *, build_client=JiraClient) -> bool
                 )
             finally:
                 adapter.close()
-            finish_jira_sync(session, row, started)
+            finish_jira_sync(session, row, started, project_keys)
             return True
         except (JiraNotConnected, SyncInProgress, WorkspaceGone):
             return False

@@ -216,9 +216,14 @@ class JiraClient:
 
         ``/search/jql`` pages with an opaque ``nextPageToken`` and has no total,
         so pages are fetched in order. There is a known Jira bug where the token
-        repeats or ``isLast`` is never set; the loop stops (with a warning, and
-        without raising, so what was read is kept) on a repeated token, a page
-        whose issue keys equal the previous page's, or ``MAX_PAGES``.
+        repeats or ``isLast`` is never set; a repeated token, a page whose issue
+        keys equal the previous page's, or hitting ``MAX_PAGES`` all mean the
+        search never reliably finished, so each raises ``SourceAPIError``
+        instead of returning what was read so far. Letting the caller believe
+        pagination completed would mark the sync successful and advance its
+        cursor past issues this run never actually fetched, silently skipping
+        them for good; raising fails the sync and leaves the cursor where it
+        was; the (idempotent) retry starts from the same point.
         """
         token: str | None = None
         seen_tokens: set[str] = set()
@@ -235,18 +240,19 @@ class JiraClient:
             issues = page.get("issues", [])
             keys = [issue.get("key") for issue in issues]
             if previous_keys is not None and keys and keys == previous_keys:
-                logger.warning("Jira search repeated a page; stopping the import")
-                return
+                logger.warning("Jira search repeated a page; failing the sync")
+                raise SourceAPIError("Jira repeated the same page of issues mid-sync.")
             yield from issues
             previous_keys = keys
             token = page.get("nextPageToken")
             if page.get("isLast", not token) or not token:
                 return
             if token in seen_tokens:
-                logger.warning("Jira search repeated a page token; stopping the import")
-                return
+                logger.warning("Jira search repeated a page token; failing the sync")
+                raise SourceAPIError("Jira repeated a pagination token mid-sync.")
             seen_tokens.add(token)
-        logger.warning("Jira search hit the %d-page cap; stopping the import", MAX_PAGES)
+        logger.warning("Jira search hit the %d-page cap; failing the sync", MAX_PAGES)
+        raise SourceAPIError(f"Jira search did not finish within {MAX_PAGES} pages.")
 
 
 def initial_jql(project_keys: list[str]) -> str:

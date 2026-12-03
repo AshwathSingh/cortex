@@ -436,10 +436,33 @@ def test_a_sync_that_finishes_after_a_disconnect_does_not_undo_it(editor):
     with sessions() as user:  # the user disconnects while it runs
         disconnect_jira_keep_data(user, uuid.UUID(WS))
         user.commit()
-    finish_jira_sync(sync, row, datetime.now(timezone.utc))
+    finish_jira_sync(sync, row, datetime.now(timezone.utc), row.selected_project_keys)
     with sessions() as s:
         conn = s.scalar(select(JiraConnection))
         assert conn.status == "disconnected" and conn.encrypted_api_token is None
+
+
+def test_a_sync_that_finishes_after_the_project_selection_changes_does_not_clobber_the_reset(editor):
+    """Regression (PR #56 review): the in-flight sync ran against the *old*
+    selection, so its cursor must not overwrite the reset ``select_jira_projects``
+    made for the new one -- otherwise the new project's older issues would
+    never be imported."""
+    from app.services.jira_connections import finish_jira_sync
+
+    client, sessions = editor
+    synced_connection(client, sessions)
+    sync = sessions()
+    row = sync.scalar(select(JiraConnection))  # loaded (selection ["KAN"]) when the sync began
+    old_keys = list(row.selected_project_keys or [])
+    with sessions() as user:  # the user changes the project selection while it runs
+        changed = user.scalar(select(JiraConnection))
+        changed.selected_project_keys = ["OPS"]
+        changed.last_sync_cursor = None  # what select_jira_projects does on a change
+        user.commit()
+    finish_jira_sync(sync, row, datetime.now(timezone.utc), old_keys)
+    with sessions() as s:
+        conn = s.scalar(select(JiraConnection))
+        assert conn.selected_project_keys == ["OPS"] and conn.last_sync_cursor is None
 
 
 def test_a_sync_that_found_nothing_does_not_wake_the_agent(editor, monkeypatch):

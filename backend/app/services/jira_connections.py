@@ -88,16 +88,30 @@ def build_jira_adapter(row: JiraConnection, client, *, full: bool = False):
     )
 
 
-def finish_jira_sync(session: Session, row: JiraConnection, started) -> None:
+def finish_jira_sync(
+    session: Session, row: JiraConnection, started, project_keys: list[str]
+) -> None:
     """Advance the cursor to when this sync *began*. Called only after the whole
     sync succeeded, so a failed or partial run leaves it where it was and the
-    next one re-reads everything it missed."""
+    next one re-reads everything it missed.
+
+    ``project_keys`` is the selection this sync actually ran against (captured
+    before the fetch started). If the user changed the selection while it was
+    in flight, ``select_jira_projects`` already reset the cursor so the next
+    sync re-imports the new project's history from scratch -- this must not
+    overwrite that reset with a cursor from a run that only covers the old
+    selection, or the new project's older issues would never be imported.
+    """
     from datetime import datetime, timezone
 
     # The row was loaded before the sync began; the user may have disconnected
-    # (or removed the data) since, and that must win.
+    # (or removed the data, or changed the project selection) since, and that
+    # must win.
     session.refresh(row)
     if row.status == "disconnected":
+        session.commit()
+        return
+    if set(row.selected_project_keys or []) != set(project_keys):
         session.commit()
         return
     row.last_synced_at = datetime.now(timezone.utc)

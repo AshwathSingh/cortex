@@ -15,7 +15,7 @@ from app.jira.client import JiraClient, initial_jql
 from app.jira.graph import issue_row, parse_jira_datetime
 from app.main import app
 from app.models import DataSource, JiraConnection, Role, SyncStatus
-from app.sources.base import InvalidSourceRef
+from app.sources.base import InvalidSourceRef, SourceAPIError
 from tests.authz import sign_in_with_role
 from tests.payloads import TEST_WORKSPACE_ID
 
@@ -153,27 +153,33 @@ def test_search_follows_next_page_tokens_in_order():
     assert "summary" in bodies[0]["fields"] and "startAt" not in bodies[0]
 
 
-def test_a_repeated_token_stops_the_loop_and_keeps_what_was_read(caplog):
+def test_a_repeated_token_fails_the_sync_instead_of_skipping_the_rest(caplog):
+    """Regression (PR #56 review): silently stopping and keeping what was read
+    would let the sync look successful and advance its cursor past issues it
+    never actually fetched. It must fail instead, so the cursor stays put."""
     page = lambda n: {"issues": [issue(n)], "nextPageToken": "same", "isLast": False}
     c = raw_client(pages=[page(1), page(2), page(3)])
-    assert [i["key"] for i in c.iter_issues("x")] == ["KAN-1", "KAN-2"]
+    with pytest.raises(SourceAPIError):
+        list(c.iter_issues("x"))
     assert "repeated a page token" in caplog.text
 
 
-def test_a_repeated_page_stops_the_loop():
+def test_a_repeated_page_fails_the_sync():
     same = lambda tok: {"issues": [issue(1)], "nextPageToken": tok, "isLast": False}
     c = raw_client(pages=[same("a"), same("b"), same("c")])
-    assert len(list(c.iter_issues("x"))) == 1
+    with pytest.raises(SourceAPIError):
+        list(c.iter_issues("x"))
 
 
-def test_the_page_cap_stops_a_loop_that_never_sets_is_last(monkeypatch):
+def test_the_page_cap_fails_the_sync_instead_of_silently_truncating_it(monkeypatch):
     monkeypatch.setattr(jira_client, "MAX_PAGES", 3)
     counter = iter(range(100))
     pages = [
         {"issues": [issue(next(counter))], "nextPageToken": f"t{i}", "isLast": False}
         for i in range(10)
     ]
-    assert len(list(raw_client(pages=pages).iter_issues("x"))) == 3
+    with pytest.raises(SourceAPIError):
+        list(raw_client(pages=pages).iter_issues("x"))
 
 
 def test_projects_are_paged_until_is_last():
@@ -203,7 +209,7 @@ def test_initial_jql_quotes_keys_and_rejects_anything_else():
 
 def test_issue_row_uses_the_stable_id_and_the_browse_url():
     row = issue_row(issue(3), site_url=SITE, source_ref=SITE, connection_id="c1")
-    assert row["id"] == "jira/10003"
+    assert row["id"] == "jira/acme.atlassian.net/10003"
     p = row["props"]
     assert p["title"] == "KAN-3: Task 3" and p["status"] == "To Do"
     assert p["html_url"] == f"{SITE}/browse/KAN-3"
@@ -254,7 +260,9 @@ def test_import_writes_every_page_scoped_to_the_workspace(editor):
     (cypher, params), = driver.tx.calls
     assert "workspace_id: $workspace_id" in cypher
     assert params["workspace_id"] == WS
-    assert [row["id"] for row in params["rows"]] == ["jira/10001", "jira/10002", "jira/10003"]
+    assert [row["id"] for row in params["rows"]] == [
+        "jira/acme.atlassian.net/10001", "jira/acme.atlassian.net/10002", "jira/acme.atlassian.net/10003",
+    ]
     with sessions() as s:
         source = s.scalar(select(DataSource).where(DataSource.kind == "jira"))
         assert source.status is SyncStatus.SUCCESS and source.external_ref == SITE
@@ -274,7 +282,7 @@ def test_reimport_sends_the_same_ids_so_nothing_is_duplicated(editor):
     for _ in range(2):
         assert client.post("/api/ingest/jira", json={"workspace_id": WS}).status_code == 200
     ids = [c[1]["rows"][0]["id"] for c in driver.tx.calls]
-    assert ids == ["jira/10001", "jira/10001"] and "MERGE" in driver.tx.calls[0][0]
+    assert ids == ["jira/acme.atlassian.net/10001", "jira/acme.atlassian.net/10001"] and "MERGE" in driver.tx.calls[0][0]
 
 
 def test_import_needs_a_connection_and_a_project(editor):

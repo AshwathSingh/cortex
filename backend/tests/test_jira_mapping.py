@@ -100,9 +100,9 @@ ISSUE = {
 
 def test_every_story_field_is_mapped():
     row = issue_row(ISSUE, site_url=SITE, source_ref=SITE, connection_id="c1")
-    assert row["id"] == "jira/10007"
+    assert row["id"] == "jira/acme.atlassian.net/10007"
     assert row["props"] == {
-        "id": "jira/10007", "external_id": "10007", "key": "KAN-7",
+        "id": "jira/acme.atlassian.net/10007", "external_id": "10007", "key": "KAN-7",
         "title": "KAN-7: Add login", "body": "Depends on KAN-3",
         "status": "In Progress", "status_category": "indeterminate",
         "assignee": "Pat", "issue_type": "Story", "priority": "High",

@@ -124,7 +124,7 @@ def test_an_update_to_an_existing_issue_reuses_its_node_id(editor):
     for _ in range(2):
         client.post("/api/ingest/jira", json={"workspace_id": WS})
     first, second = (c[1]["rows"][0] for c in driver.tx.calls)
-    assert first["id"] == second["id"] == "jira/10001"
+    assert first["id"] == second["id"] == "jira/acme.atlassian.net/10001"
     assert (first["props"]["status"], second["props"]["status"]) == ("To Do", "Done")
 
 
