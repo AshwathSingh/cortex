@@ -794,3 +794,16 @@ describe("source inventory filters", () => {
     expect(screen.getByText("3 sources · 6 items indexed")).toBeInTheDocument();
   });
 });
+
+
+it("filters Jira sources independently from repositories", async () => {
+  const user = userEvent.setup();
+  mockFetch(200, [source({repo:"acme/platform"}), source({kind:"jira", repo:"jira/cloud/PROJ", display_name:"Project issues"})]);
+  renderInventory("VIEWER");
+  const inventory = await screen.findByRole("list", {name:"Indexed sources"});
+  await user.click(screen.getByRole("combobox", {name:"Source provider: All providers"}));
+  await user.click(screen.getByRole("option", {name:"Jira"}));
+  expect(within(inventory).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(inventory).getByText("jira/cloud/PROJ")).toBeInTheDocument();
+  expect(within(inventory).queryByText("acme/platform")).not.toBeInTheDocument();
+});

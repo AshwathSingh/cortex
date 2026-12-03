@@ -30,7 +30,7 @@ RETURN labels(artifact) AS labels, artifact.id AS id, author.login AS author
 ORDER BY author.login, artifact.id
 LIMIT $limit
 """
-ARTIFACT_LABELS = ("PullRequest", "Issue", "Document", "DocumentSection", "Message")
+ARTIFACT_LABELS = ("PullRequest", "Issue", "JiraIssue", "Document", "DocumentSection", "Message")
 STOP_WORDS = frozenset("all including worked details detail being used using use utilised utilized utilising utilizing application app project please kindly explain tell a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
 
 # Roster questions need coverage across documents, not four incidental keyword

@@ -95,7 +95,7 @@ describe("askAssistant", () => {
 });
 
 describe("citation artifact targets", () => {
-  it.each(["PullRequest:42", "Message:slack/C1/123.456", "DocumentSection:upload/abc/0"])("preserves %s", async (node_key) => {
+  it.each(["PullRequest:42", "JiraIssue:jira/100", "Message:slack/C1/123.456", "DocumentSection:upload/abc/0"])("preserves %s", async (node_key) => {
     vi.stubGlobal("fetch", vi.fn(() => jsonResponse({ answer: "Answer", citations: [{ id: "c1", kind: "graph", label: "Source", description: "Context", node_key }] })));
     const result = await askAssistant({ workspaceId: "w1", question: "Why?", history: [], signal: new AbortController().signal });
     expect(result.citations[0].node_key).toBe(node_key);

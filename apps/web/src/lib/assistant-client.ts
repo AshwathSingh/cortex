@@ -29,7 +29,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export function isCitationNodeKey(value: unknown): value is string {
   return typeof value === "string" && value.length <= 1000
-    && /^(Author|PullRequest|Issue|Document|DocumentSection|Channel|Message):[^\r\n]+$/.test(value);
+    && /^(Author|PullRequest|Issue|JiraIssue|Document|DocumentSection|Channel|Message):[^\r\n]+$/.test(value);
 }
 
 function parseCitation(value: unknown): AssistantCitation {

@@ -362,3 +362,18 @@ def test_generic_two_hop_paths_get_no_reserved_evidence_slots():
     direct=candidate(1,['IMPLEMENTS'],'Needle concrete answer.')
     generic=candidate(2,['RELATED_TO','RELATED_TO'],'Unrelated detail.')
     assert select_graph_evidence([generic,direct],['needle'],1) == [direct]
+
+
+@pytest.mark.integration
+def test_jira_evidence_is_retrieved_and_linked_with_workspace_isolation(graph, neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run("""
+        CREATE (jira:JiraIssue {workspace_id:$ws,id:'jira/audit/1',title:'Kestrelauditneedle',body:'The queue uses durable receipts.'})
+        CREATE (pr:PullRequest {workspace_id:$ws,id:39009,title:'Receipt implementation',body:'Writes durable receipts.'})
+        CREATE (private:JiraIssue {workspace_id:$other,id:'jira/audit/private',title:'Kestrelauditneedle',body:'PRIVATE_JIRA'})
+        CREATE (pr)-[:MANUAL_RELATIONSHIP {relationship_type:'IMPLEMENTS',status:'active'}]->(jira)
+        """, ws=TEST_WORKSPACE_ID, other=TEST_WORKSPACE_ID_B).consume()
+    result = Neo4jEvidenceRetriever(lambda: neo4j_driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID), 'Kestrelauditneedle')
+    assert any(row.node_key == 'JiraIssue:jira/audit/1' and 'durable receipts' in row.content for row in result)
+    assert any(row.node_key == 'PullRequest:39009' for row in result)
+    assert all('PRIVATE_JIRA' not in row.content for row in result)

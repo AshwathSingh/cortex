@@ -270,3 +270,9 @@ def test_citation_response_preserves_traversal_provenance():
     path = [{'source': 'PullRequest:7', 'target': 'Issue:42', 'type': 'IMPLEMENTS', 'origin': 'manual'}]
     response = AssistantCitationResponse(id='E1', kind='graph', label='Change', description='Source text', node_key='PullRequest:7', path=path)
     assert response.model_dump()['path'] == path
+
+
+def test_jira_citation_target_is_supported():
+    from app.api.assistant import AssistantCitationResponse
+    citation = AssistantCitationResponse(id="E1", kind="graph", label="Queue", description="Jira source", node_key="JiraIssue:jira/100")
+    assert citation.node_key == "JiraIssue:jira/100"

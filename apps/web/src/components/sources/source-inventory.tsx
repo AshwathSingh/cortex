@@ -418,6 +418,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
             <FilterSelect label="Source provider" value={provider} onChange={setProvider} onClear={provider !== "all" ? () => setProvider("all") : undefined} options={[
               { value: "all", label: "All providers" },
               { value: "github", label: "GitHub" },
+              { value: "jira", label: "Jira" },
               { value: "upload", label: "Documents" },
               { value: "slack", label: "Slack" },
               { value: "discord", label: "Discord" },
