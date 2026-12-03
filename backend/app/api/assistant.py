@@ -10,6 +10,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
 from app.api.rate_limit import RateLimiter
 from app.config import settings
+from app.db.neo4j_driver import get_driver
+from app.services.assistant_evidence import Neo4jEvidenceRetriever
+from app.services.ollama_assistant import OllamaAssistantProvider
 from app.services.assistant import (
     AssistantMessage,
     AssistantProvider,
@@ -65,6 +68,8 @@ class AssistantCitationResponse(BaseModel):
     kind: Literal["graph", "sources"]
     label: str = Field(min_length=1, max_length=200)
     description: str = Field(min_length=1, max_length=500)
+    path: list[dict[str, str]] | None = Field(default=None, max_length=2)
+    node_key: str | None = Field(default=None, min_length=1, max_length=1000, pattern=r"^(Author|PullRequest|Issue|JiraIssue|Document|DocumentSection|Channel|Message):.+$")
 
 
 class AssistantQueryResponse(BaseModel):
@@ -73,12 +78,18 @@ class AssistantQueryResponse(BaseModel):
 
 
 def get_assistant_provider() -> AssistantProvider:
+    if settings.assistant_provider == "ollama":
+        return OllamaAssistantProvider(
+            Neo4jEvidenceRetriever(get_driver), base_url=settings.ollama_base_url,
+            model=settings.ollama_model, timeout_seconds=settings.assistant_timeout_seconds,
+        )
     return _placeholder_provider
 
 
 @router.post(
     "/{workspace_id}/assistant/query",
     response_model=AssistantQueryResponse,
+    response_model_exclude_none=True,
 )
 async def query_assistant(
     workspace_id: uuid.UUID,
@@ -125,6 +136,8 @@ async def query_assistant(
                 kind=citation.kind,
                 label=citation.label,
                 description=citation.description,
+                node_key=citation.node_key,
+                path=list(citation.path) if citation.path else None,
             )
             for citation in result.citations
         ],

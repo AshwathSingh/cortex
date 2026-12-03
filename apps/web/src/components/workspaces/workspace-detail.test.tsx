@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -188,14 +189,13 @@ describe("WorkspaceDetail", () => {
     expect(
       await within(turn).findByText(/evidence-backed answer/i),
     ).toBeInTheDocument();
-    expect(within(turn).getByRole("link", { name: "Graph explorer" })).toHaveAttribute(
-      "href",
-      `/workspaces/${WORKSPACE.id}/graph`,
-    );
-    expect(within(turn).getByRole("link", { name: "Project sources" })).toHaveAttribute(
-      "href",
-      `/workspaces/${WORKSPACE.id}/sources`,
-    );
+    await user.click(within(turn).getByRole("button", { name: "Inspect Graph explorer" }));
+    expect(within(screen.getByRole("complementary", { name: "Evidence" })).getByRole("link", { name: "Browse graph" })).toHaveAttribute("href", `/workspaces/${WORKSPACE.id}/graph`);
+    await user.click(screen.getByRole("button", { name: "Close evidence" }));
+    await user.click(within(turn).getByRole("button", { name: "Inspect Project sources" }));
+    expect(screen.getByRole("link", { name: "Browse sources" })).toHaveAttribute("href", `/workspaces/${WORKSPACE.id}/sources`);
+    await user.click(screen.getByRole("button", { name: "Close evidence" }));
+    await user.click(screen.getByRole("button", { name: "Ask a follow-up" }));
     expect(screen.getByLabelText(/ask cortex about this workspace/i)).toHaveValue(
       "",
     );
@@ -329,9 +329,9 @@ describe("WorkspaceDetail", () => {
     await user.type(input, "Why Neo4j?");
     await user.click(screen.getByRole("button", { name: /send question/i }));
 
-    expect(screen.getByRole("status")).toHaveTextContent(/tracing the project graph/i);
-    expect(input).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Waiting for Cortex" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(/finding relevant workspace evidence/i);
+    expect(input).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Stop waiting" })).toBeEnabled();
     expect(fetchMock).toHaveBeenCalledOnce();
 
     resolveRequest?.(
@@ -399,4 +399,173 @@ describe("WorkspaceDetail", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getAllByRole("article")).toHaveLength(1);
   });
+});
+
+
+describe("daily chat controls", () => {
+  it("keeps the next draft editable while a response is pending", async () => {
+    let finish: ((response: Response) => void) | undefined;
+    const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    const input = screen.getByLabelText(/ask cortex about this workspace/i);
+    await user.type(input, "First question{Enter}");
+    await user.type(input, "Next draft{Enter}");
+    expect(input).toHaveValue("Next draft");
+    expect(fetchMock).toHaveBeenCalledOnce();
+    await act(async () => finish?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+    expect(input).toHaveValue("Next draft");
+    expect(screen.getByRole("button", { name: "Send question" })).toBeEnabled();
+  });
+
+  it("stops waiting immediately and rejects a late answer without losing the draft", async () => {
+    let finishOld: ((response: Response) => void) | undefined;
+    let signal: AbortSignal | undefined;
+    vi.stubGlobal("fetch", vi.fn()
+      .mockImplementationOnce((_url, init: RequestInit) => {
+        signal = init.signal ?? undefined;
+        return new Promise<Response>((resolve) => { finishOld = resolve; });
+      })
+      .mockImplementationOnce(() => jsonResponse(200, ASSISTANT_RESPONSE)));
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    const input = screen.getByLabelText(/ask cortex about this workspace/i);
+    await user.type(input, "First question{Enter}");
+    await user.type(input, "Next question");
+    await user.click(screen.getByRole("button", { name: "Stop waiting" }));
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByText("Stopped waiting for this response.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(input).toHaveValue("Next question");
+    await user.click(screen.getByRole("button", { name: "Send question" }));
+    await screen.findByText(/evidence-backed answer/i);
+    await act(async () => finishOld?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+    const oldTurn = screen.getByRole("article", { name: "Conversation turn 1" });
+    expect(oldTurn).toHaveTextContent("Stopped waiting");
+    expect(oldTurn).not.toHaveTextContent("evidence-backed answer");
+    expect(screen.getAllByRole("article")).toHaveLength(2);
+  });
+
+  it("opens a cited artifact directly and labels evidence without a preview badge", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => jsonResponse(200, {
+      answer: "Source excerpts from indexed records: Use PKCE for browser login.",
+      citations: [{ id: "E1", kind: "graph", label: "OAuth decision", description: "Use PKCE for browser login.", node_key: "Document:folder/a:b" }],
+    })));
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "Why PKCE?{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Inspect OAuth decision" }));
+    expect(screen.getByRole("link", { name: "Open artifact in graph" })).toHaveAttribute("href", `/workspaces/${WORKSPACE.id}/graph?node=Document%3Afolder%2Fa%3Ab`);
+    expect(screen.queryByText("Preview")).not.toBeInTheDocument();
+    expect(screen.getByText("Supporting evidence")).toBeInTheDocument();
+  });
+});
+
+
+it("preserves an unsent draft when leaving chat to inspect evidence", async () => {
+  function Views() {
+    const [chatOpen, setChatOpen] = useState(true);
+    return <>
+      <button type="button" onClick={() => setChatOpen((open) => !open)}>Switch view</button>
+      {chatOpen ? <WorkspaceDetail workspaceId={WORKSPACE.id} /> : <p>Evidence view</p>}
+    </>;
+  }
+  const user = userEvent.setup();
+  render(
+    <WorkspaceProvider value={{ workspaceId: WORKSPACE.id, workspace: WORKSPACE, user: USER, isLoading: false, error: null }}>
+      <AssistantConversationProvider workspaceId={WORKSPACE.id}><Views /></AssistantConversationProvider>
+    </WorkspaceProvider>,
+  );
+  await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "Keep this question");
+  await user.click(screen.getByRole("button", { name: "Switch view" }));
+  expect(screen.getByText("Evidence view")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Switch view" }));
+  expect(screen.getByLabelText(/ask cortex about this workspace/i)).toHaveValue("Keep this question");
+});
+
+it("does not pull a reader to the bottom when an answer arrives", async () => {
+  let finish: ((response: Response) => void) | undefined;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; })));
+  const user = userEvent.setup();
+  renderWorkspaceDetail();
+  await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "Question{Enter}");
+  const history = screen.getByLabelText("Conversation history");
+  Object.defineProperties(history, { scrollHeight: { value: 1200, configurable: true }, clientHeight: { value: 300, configurable: true } });
+  history.scrollTop = 200;
+  await act(async () => finish?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+  expect(history.scrollTop).toBe(200);
+});
+
+
+it("inspects evidence in context and restores focus without losing a draft", async () => {
+  const user = userEvent.setup();
+  renderWorkspaceDetail();
+  const input = screen.getByLabelText(/ask cortex about this workspace/i);
+  await user.type(input, "Why Neo4j?{Enter}");
+  const source = await screen.findByRole("button", { name: "Inspect Graph explorer" });
+  await user.type(input, "Keep my follow-up");
+  await user.click(source);
+  const panel = screen.getByRole("complementary", { name: "Evidence" });
+  expect(within(panel).getByText("Inspect entities and relationships")).toBeInTheDocument();
+  expect(input).toHaveValue("Keep my follow-up");
+  await vi.waitFor(() => expect(screen.getByRole("heading", { name: "Evidence" })).toHaveFocus());
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Evidence" })).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(source).toHaveFocus());
+  expect(source).toHaveAttribute("aria-expanded", "false");
+  expect(input).toHaveValue("Keep my follow-up");
+});
+
+it("keeps focus in evidence when a later response finishes", async () => {
+  let finish: ((response: Response) => void) | undefined;
+  vi.stubGlobal("fetch", vi.fn()
+    .mockImplementationOnce(() => jsonResponse(200, ASSISTANT_RESPONSE))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { finish = resolve; })));
+  const user = userEvent.setup();
+  renderWorkspaceDetail();
+  const input = screen.getByLabelText(/ask cortex about this workspace/i);
+  await user.type(input, "First question{Enter}");
+  const source = await screen.findByRole("button", { name: "Inspect Graph explorer" });
+  await user.type(input, "Second question{Enter}");
+  await user.click(source);
+  const heading = screen.getByRole("heading", { name: "Evidence" });
+  await vi.waitFor(() => expect(heading).toHaveFocus());
+  await act(async () => finish?.(new Response(JSON.stringify(ASSISTANT_RESPONSE), { status: 200, headers: { "Content-Type": "application/json" } })));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  expect(heading).toHaveFocus();
+});
+
+it("jumps to a question and lets the reader return to the latest response", async () => {
+  const user = userEvent.setup();
+  renderWorkspaceDetail();
+  await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "First question{Enter}");
+  await screen.findByText(/evidence-backed answer/i);
+  const turn = screen.getByRole("article", { name: "Conversation turn 1" });
+  const scroll = vi.fn();
+  Object.defineProperty(turn, "scrollIntoView", { configurable: true, value: scroll });
+  await user.click(screen.getByRole("button", { name: "Jump to question (1)" }));
+  await user.click(within(screen.getByRole("dialog", { name: "Questions in this conversation" })).getByRole("button", { name: "First question" }));
+  expect(scroll).toHaveBeenCalledWith({ block: "start", behavior: "smooth" });
+  expect(turn).toHaveFocus();
+  const history = screen.getByLabelText("Conversation history");
+  Object.defineProperties(history, { scrollHeight: { value: 1000, configurable: true }, clientHeight: { value: 300, configurable: true } });
+  history.scrollTop = 100;
+  fireEvent.scroll(history);
+  await user.click(screen.getByRole("button", { name: "Jump to latest ↓" }));
+  expect(history.scrollTop).toBe(1000);
+  expect(screen.queryByRole("button", { name: "Jump to latest ↓" })).not.toBeInTheDocument();
+});
+
+
+it("closes evidence when starting a new conversation and restores the welcome", async () => {
+  const user = userEvent.setup();
+  renderWorkspaceDetail();
+  await user.type(screen.getByLabelText(/ask cortex about this workspace/i), "First question{Enter}");
+  await user.click(await screen.findByRole("button", { name: "Inspect Graph explorer" }));
+  expect(screen.getByRole("complementary", { name: "Evidence" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "New conversation" }));
+  expect(screen.queryByRole("complementary", { name: "Evidence" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Jump to question/ })).not.toBeInTheDocument();
 });

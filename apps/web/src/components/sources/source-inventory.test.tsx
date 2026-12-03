@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -213,7 +214,7 @@ describe("SourceInventory", () => {
     mockFetch(200, [source()]);
     renderInventory();
 
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(within(await screen.findByRole("list", { name: "Indexed sources" })).getByText("Connected")).toBeInTheDocument();
     expect(screen.getByText("Synced 5 min ago by Ashwath")).toBeInTheDocument();
   });
 
@@ -232,7 +233,7 @@ describe("SourceInventory", () => {
     ]);
     renderInventory();
 
-    expect(await screen.findByText("Needs attention")).toBeInTheDocument();
+    expect(within(await screen.findByRole("list", { name: "Indexed sources" })).getByText("Needs attention")).toBeInTheDocument();
     expect(
       screen.getByText("Repository openai/cortex not found or not accessible"),
     ).toBeInTheDocument();
@@ -251,7 +252,7 @@ describe("SourceInventory", () => {
     ]);
     renderInventory();
 
-    expect(await screen.findByText("Needs attention")).toBeInTheDocument();
+    expect(within(await screen.findByRole("list", { name: "Indexed sources" })).getByText("Needs attention")).toBeInTheDocument();
     expect(
       screen.getByText("Synced 3 days ago by Ashwath"),
     ).toBeInTheDocument();
@@ -281,7 +282,7 @@ describe("SourceInventory", () => {
     ]);
     renderInventory();
 
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    expect(within(await screen.findByRole("list", { name: "Indexed sources" })).getByText("Connected")).toBeInTheDocument();
     expect(screen.queryByText(/synced/i)).not.toBeInTheDocument();
   });
 
@@ -568,7 +569,7 @@ describe("SourceInventory", () => {
       await tick(5_000);
 
       expect(sourceReads(fetchFn)).toHaveLength(2);
-      expect(screen.getByText("Connected")).toBeInTheDocument();
+      expect(within(screen.getByRole("list", { name: "Indexed sources" })).getByText("Connected")).toBeInTheDocument();
 
       // Nothing is pending any more, so the interval is torn down.
       await tick(60_000);
@@ -729,4 +730,80 @@ it("focuses the requested source control after asynchronous loading", async () =
     window.history.replaceState(null, "", window.location.pathname);
     delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
   }
+});
+
+
+describe("source inventory filters", () => {
+  it("clears one applied filter while preserving the other", async () => {
+    const user = userEvent.setup();
+    mockFetch(200, [source({ repo: "acme/platform", status: "FAILED" }), source({ kind: "upload", repo: "decision.txt", status: "FAILED" })]);
+    renderInventory("VIEWER");
+    const inventory = await screen.findByRole("list", { name: "Indexed sources" });
+    await user.click(screen.getByRole("combobox", { name: "Source provider: All providers" }));
+    await user.click(screen.getByRole("option", { name: "Documents" }));
+    await user.click(screen.getByRole("combobox", { name: "Source status: All statuses" }));
+    await user.click(screen.getByRole("option", { name: "Needs attention" }));
+    expect(within(inventory).getAllByRole("listitem")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Clear source provider filter" }));
+    expect(within(inventory).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.getByRole("combobox", { name: "Source status: Needs attention" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear source provider filter" })).not.toBeInTheDocument();
+  });
+
+  it("combines name, provider, and status filters and resets an empty result", async () => {
+    const user = userEvent.setup();
+    mockFetch(200, [
+      source({ repo: "acme/platform" }),
+      source({ kind: "upload", repo: "decision.txt", display_name: "Architecture decision", status: "FAILED" }),
+      source({ kind: "slack", repo: "TTEAM", display_name: "Engineering", status: "SUCCESS" }),
+    ]);
+    renderInventory("VIEWER");
+    const inventory = await screen.findByRole("list", { name: "Indexed sources" });
+    await user.type(screen.getByRole("searchbox", { name: "Search sources" }), "ARCHITECTURE");
+    await user.click(screen.getByRole("combobox", { name: "Source provider: All providers" }));
+    await user.click(screen.getByRole("option", { name: "Documents" }));
+    await user.click(screen.getByRole("combobox", { name: "Source status: All statuses" }));
+    await user.click(screen.getByRole("option", { name: "Needs attention" }));
+    expect(within(inventory).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(inventory).getByText("Architecture decision")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 3 sources")).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Source status: Needs attention" }));
+    await user.click(screen.getByRole("option", { name: "Connected" }));
+    expect(screen.getByText("No sources match these filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No indexed sources yet")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(within(inventory).getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getByRole("searchbox", { name: "Search sources" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Source provider: All providers" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByRole("combobox", { name: "Source status: All statuses" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /remove architecture/i })).not.toBeInTheDocument();
+  });
+
+  it("puts failed sources before syncing and connected sources without changing totals", async () => {
+    mockFetch(200, [
+      source({ repo: "acme/connected", status: "SUCCESS", total_items: 1 }),
+      source({ repo: "acme/syncing", status: "PENDING", total_items: 2 }),
+      source({ repo: "acme/failed", status: "FAILED", total_items: 3 }),
+    ]);
+    renderInventory("VIEWER");
+    const inventory = await screen.findByRole("list", { name: "Indexed sources" });
+    const rows = within(inventory).getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("acme/failed");
+    expect(rows[1]).toHaveTextContent("acme/syncing");
+    expect(rows[2]).toHaveTextContent("acme/connected");
+    expect(screen.getByText("3 sources · 6 items indexed")).toBeInTheDocument();
+  });
+});
+
+
+it("filters Jira sources independently from repositories", async () => {
+  const user = userEvent.setup();
+  mockFetch(200, [source({repo:"acme/platform"}), source({kind:"jira", repo:"jira/cloud/PROJ", display_name:"Project issues"})]);
+  renderInventory("VIEWER");
+  const inventory = await screen.findByRole("list", {name:"Indexed sources"});
+  await user.click(screen.getByRole("combobox", {name:"Source provider: All providers"}));
+  await user.click(screen.getByRole("option", {name:"Jira"}));
+  expect(within(inventory).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(inventory).getByText("jira/cloud/PROJ")).toBeInTheDocument();
+  expect(within(inventory).queryByText("acme/platform")).not.toBeInTheDocument();
 });

@@ -1,6 +1,8 @@
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Repo-root .env, so settings load the same regardless of the working directory.
@@ -41,6 +43,25 @@ class Settings(BaseSettings):
     # configured. Bound both request frequency and provider latency at the API.
     assistant_rate_limit_per_minute: int = Field(default=20, gt=0, le=600)
     assistant_timeout_seconds: float = Field(default=30, gt=0, le=120)
+    assistant_provider: Literal["placeholder", "ollama"] = "placeholder"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = Field(default="qwen3.5:4b-mlx", min_length=1, max_length=200)
+
+    @field_validator("ollama_base_url")
+    @classmethod
+    def validate_ollama_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError("Ollama URL must be an HTTP(S) base URL without credentials, query, or fragment")
+        return value.rstrip("/")
+
+    @field_validator("ollama_model")
+    @classmethod
+    def validate_ollama_model(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Ollama model must not be blank")
+        return value.strip()
+
 
     # Slack app (US-08, T-8.2). A workspace member with sources.write installs
     # Cortex into their Slack team; the exchange returns a bot token scoped to
@@ -79,17 +100,25 @@ class Settings(BaseSettings):
     jev_timeout_ms: int = Field(default=20_000, gt=0)
     jev_max_retries: int = Field(default=3, ge=0, le=10)
 
-    # Jira Cloud (US-13): minutes between scheduled syncs of every connected site.
-    # 0 turns the scheduler off (manual "Sync now" still works).
+    # Jira Cloud: scheduled sync; 0 disables the scheduler.
     jira_sync_interval_minutes: int = Field(default=15, ge=0, le=1440)
 
-    # Connection Agent routing (US-23). >= threshold: active edge; between the
+    # Connection Agent routing (US-23). > threshold: active edge; between the
     # floor and the threshold: pending_review; below the floor: discarded. The
-    # values are Noul probabilities, for which the TypeSafe docs suggest 0.7/0.3.
-    connection_agent_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
+    # scores are estimates, not verification; auto-added edges remain inferred.
+    connection_agent_confidence_threshold: float = Field(default=0.8, ge=0, le=1)
     connection_agent_review_floor: float = Field(default=0.4, ge=0, le=1)
     # Candidate pairs sent to Jev per artifact: the cost knob.
     connection_agent_max_candidates: int = Field(default=10, ge=1, le=100)
+    connection_agent_max_pairs_per_run: int = Field(default=100, ge=1, le=10_000)
+
+    @model_validator(mode="after")
+    def validate_connection_limits(self):
+        if self.connection_agent_max_pairs_per_run < self.connection_agent_max_candidates:
+            raise ValueError("Connection run limit must cover at least one artifact's candidate limit")
+        if self.connection_agent_review_floor > self.connection_agent_confidence_threshold:
+            raise ValueError("Connection review floor must not exceed the auto-add threshold")
+        return self
 
     # Postgres holds users, workspaces and membership (US-41). The graph DB holds
     # nodes/edges/evidence; who may see a workspace is a relational question.

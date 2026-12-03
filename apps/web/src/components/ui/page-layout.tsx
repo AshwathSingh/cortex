@@ -14,7 +14,7 @@ export function PageShell({
   width?: keyof typeof contentWidths;
 }) {
   return (
-    <main className="min-h-screen px-[var(--cortex-page-gutter)] py-8 sm:py-12">
+    <main className="min-h-screen px-[var(--cortex-page-gutter)] py-6 sm:py-8">
       <div className={`mx-auto w-full ${contentWidths[width]}`}>{children}</div>
     </main>
   );
@@ -52,19 +52,19 @@ export function PageHeader({
       ) : null}
 
       <header
-        className={`${backLink ? "mt-10 " : ""}flex flex-wrap items-end justify-between gap-6`}
+        className={`${backLink ? "mt-5 " : ""}flex flex-wrap items-start justify-between gap-4`}
       >
-        <div>
+        <div className="min-w-0">
           {eyebrow ? (
-            <p className="text-sm font-medium text-accent-bright">{eyebrow}</p>
+            <p className="text-xs font-medium text-subtle">{eyebrow}</p>
           ) : null}
           <h1
             id={headingId}
-            className={`${eyebrow ? "mt-3 " : ""}text-[clamp(2.25rem,6vw,4rem)] font-semibold leading-none tracking-[-0.05em]`}
+            className={`${eyebrow ? "mt-1 " : ""}text-xl font-semibold leading-8 tracking-[-0.025em] sm:text-2xl`}
           >
             {title}
           </h1>
-          <p className="mt-4 max-w-2xl text-base leading-7 text-muted">
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {description}
           </p>
         </div>

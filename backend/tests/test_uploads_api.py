@@ -384,3 +384,18 @@ def test_uploads_and_repositories_appear_together(api_db):
     assert set(by_kind) == {"github", "upload"}
     assert by_kind["github"]["pull_requests"] == 4
     assert by_kind["upload"]["sections"] == 2
+
+
+def test_section_limit_rejection_leaves_graph_untouched_and_records_failure(api_db, monkeypatch):
+    from app.uploads import sections
+    monkeypatch.setattr(sections, 'MAX_SECTIONS', 2)
+    client, driver = setup(api_db)
+    payload = b'# First\n\n' + b'First complete paragraph. ' * 5 + b'\n\n# Second\n\n' + b'Second complete paragraph. ' * 5 + b'\n\n# Third\n\n' + b'Third complete paragraph. ' * 5
+    response = upload(client, 'over-limit.md', payload)
+    assert response.status_code == 422
+    assert driver.sessions == 0
+    _, sessions = api_db
+    with sessions() as session:
+        source = session.scalar(select(DataSource).where(DataSource.external_ref == 'over-limit.md'))
+        assert source.status == SyncStatus.FAILED
+        assert source.last_error

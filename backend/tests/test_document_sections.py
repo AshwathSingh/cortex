@@ -13,6 +13,7 @@ from app.uploads.sections import (
     MAX_SECTION_CHARS,
     MAX_SECTIONS,
     TARGET_SECTION_CHARS,
+    TooManySections,
     split_into_sections,
 )
 
@@ -161,13 +162,11 @@ def test_positions_are_contiguous_from_zero():
     assert [section.position for section in sections] == [0, 1, 2, 3, 4]
 
 
-def test_the_section_count_is_capped():
+def test_the_section_limit_rejects_instead_of_dropping_the_document_tail():
     text = "\n\n".join(f"# H{index}\n\nBody." for index in range(MAX_SECTIONS + 50))
 
-    sections = split_into_sections(text)
-
-    assert len(sections) == MAX_SECTIONS
-    assert sections[-1].position == MAX_SECTIONS - 1
+    with pytest.raises(TooManySections, match="No content was indexed"):
+        split_into_sections(text)
 
 
 def test_a_titled_section_uses_its_heading():
@@ -216,3 +215,27 @@ def test_sections_stay_within_the_target_where_they_can():
     # push a section past it.
     assert all(len(section.body) <= MAX_SECTION_CHARS for section in sections)
     assert any(len(section.body) >= TARGET_SECTION_CHARS / 2 for section in sections)
+
+
+def test_word_per_line_text_does_not_turn_jev_into_an_empty_heading():
+    words = "The Connection Agent sends candidate pairs to Jev for filtering and verification before proposing relationships.".split()
+    text = "\n\n".join(words)
+    sections = split_into_sections(text)
+    assert all(section.heading is None for section in sections)
+    assert "Jev" in " ".join(section.body for section in sections)
+    assert "".join(text.split()) == "".join("".join(section.body.split()) for section in sections)
+
+
+def test_wrapped_title_case_names_are_not_heading_boundaries():
+    text = "The agent calls\nJev\nto evaluate candidate relationships."
+    sections = split_into_sections(text)
+    assert len(sections) == 1
+    assert sections[0].heading is None
+    assert "Jev" in sections[0].body
+
+
+def test_document_at_section_limit_keeps_its_last_passage():
+    text = "\n\n".join(f"# H{index}\n\nUnique passage {index}." for index in range(MAX_SECTIONS))
+    sections = split_into_sections(text)
+    assert len(sections) == MAX_SECTIONS
+    assert sections[-1].body == f"Unique passage {MAX_SECTIONS - 1}."

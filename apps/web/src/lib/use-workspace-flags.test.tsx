@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useWorkspaceFlags } from "@/lib/use-workspace-flags";
@@ -113,4 +113,20 @@ describe("useWorkspaceFlags", () => {
 
     expect(fetchFn.mock.calls.length).toBe(calls);
   });
+});
+
+
+it("ignores a superseded response when refresh finishes first", async () => {
+  let finishOld: ((response: Response) => void) | undefined;
+  const fetchFn = vi.fn()
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { finishOld = resolve; }))
+    .mockResolvedValueOnce(jsonResponse({ workspace_id: WORKSPACE_ID, generated_at: "", flags: [{ id: "new" }], truncated: false }));
+  vi.stubGlobal("fetch", fetchFn);
+  render(<Probe />);
+  await waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+  fireEvent.click(screen.getByRole("button", { name: "refresh" }));
+  await waitFor(() => expect(screen.getByTestId("count")).toHaveTextContent("1"));
+  await act(async () => finishOld?.(jsonResponse({ workspace_id: WORKSPACE_ID, generated_at: "", flags: [], truncated: false })));
+  expect(screen.getByTestId("count")).toHaveTextContent("1");
+  expect(screen.getByTestId("checking")).toHaveTextContent("false");
 });

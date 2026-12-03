@@ -16,12 +16,13 @@ import { SourceFailureList } from "@/components/sources/source-failures";
 import { SourceStatus } from "@/components/sources/source-status";
 import { DocumentUpload } from "@/components/uploads/document-upload";
 import { Button, buttonClassName } from "@/components/ui/button";
+import { FilterSelect } from "@/components/ui/filter-select";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { PageHeader, PageShell } from "@/components/ui/page-layout";
 import { useWorkspace } from "@/components/workspaces/workspace-context";
 import { ApiError, apiRequest } from "@/lib/api";
-import type { IngestResult, WorkspaceSource } from "@/lib/api-types";
+import type { IngestResult, SourceKind, SourceSyncStatus, WorkspaceSource } from "@/lib/api-types";
 import { routes } from "@/lib/routes";
 import { githubUrl, isChatKind, sourceKindMeta } from "@/lib/source-kinds";
 import { useSourceFailures } from "@/lib/use-source-failures";
@@ -140,6 +141,9 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
   const removalTrigger = useRef<HTMLButtonElement | null>(null);
   const noticeRef = useRef<HTMLParagraphElement | null>(null);
   const inventoryHeading = useRef<HTMLHeadingElement | null>(null);
+  const [search, setSearch] = useState("");
+  const [provider, setProvider] = useState<SourceKind | "all">("all");
+  const [status, setStatus] = useState<SourceSyncStatus | "all">("all");
   const [syncError, setSyncError] = useState<string | null>(null);
   const resyncControllerRef = useRef<AbortController | null>(null);
   // T-12.2: the same list the workspace banner counts, so the two cannot
@@ -188,6 +192,29 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
 
   const sources = state.kind === "ready" ? state.sources : [];
   const canAddSources = canManageSources(workspace?.permissions);
+  const statusRank = { FAILED: 0, PENDING: 1, SUCCESS: 2 };
+  const effectiveStatus = (source: WorkspaceSource) =>
+    syncingRepo === source.repo ? "PENDING" : source.status;
+  const query = search.trim().toLocaleLowerCase();
+  const visibleSources = sources
+    .filter((source) => {
+      const meta = sourceKindMeta(source.kind);
+      return (provider === "all" || source.kind === provider)
+        && (status === "all" || effectiveStatus(source) === status)
+        && `${meta.title(source)} ${meta.noun}`.toLocaleLowerCase().includes(query);
+    })
+    .sort((left, right) =>
+      statusRank[effectiveStatus(left)] - statusRank[effectiveStatus(right)]
+      || sourceKindMeta(left.kind).title(left).localeCompare(sourceKindMeta(right.kind).title(right)),
+    );
+  const hasFilters = Boolean(query) || provider !== "all" || status !== "all";
+
+  function clearFilters() {
+    setSearch("");
+    setProvider("all");
+    setStatus("all");
+  }
+
   const indexedItems = sources.reduce(
     (total, source) => total + source.total_items,
     0,
@@ -279,14 +306,13 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
     <PageShell>
       <PageHeader
         headingId="sources-title"
-        eyebrow="Knowledge inputs"
         title="Sources"
-        description="Repositories, documents and chat channels Cortex uses to build this workspace's project memory."
+        description="Repositories, documents, and conversations connected to this workspace."
         action={
           canAddSources ? (
             <Link
               href={routes.workspace.addSource(workspaceId)}
-              className={buttonClassName({ variant: "primary" })}
+              className={buttonClassName({ variant: "primary", size: "small" })}
             >
               Add source
             </Link>
@@ -356,28 +382,68 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
       ) : null}
 
       {state.kind === "ready" && !isWorkspaceLoading && sources.length > 0 ? (
-        <section aria-labelledby="indexed-sources-heading" className="mt-12">
-          <div className="flex flex-wrap items-end justify-between gap-3 border-b border-border/30 pb-4">
-            <div>
+        <section aria-labelledby="indexed-sources-heading" className="mt-8">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <h2
                 ref={inventoryHeading}
                 tabIndex={-1}
                 id="indexed-sources-heading"
-                className="text-base font-semibold text-foreground"
+                className="text-xs font-medium text-muted"
               >
                 Indexed sources
               </h2>
-              <p className="mt-1 text-sm text-muted">
+              <p className="text-xs text-subtle">
                 {itemLabel(sources.length, "source")} ·{" "}
                 {itemLabel(indexedItems, "item")} indexed
               </p>
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-y border-border/25 py-1.5">
+            <label className="relative w-full min-w-0 sm:w-60 lg:w-72">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-subtle">
+                <circle cx="8.5" cy="8.5" r="5" />
+                <path d="m12.5 12.5 4 4" />
+              </svg>
+              <span className="sr-only">Search sources</span>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search sources…"
+                className="min-h-11 w-full rounded-md bg-transparent pl-8 pr-2 text-xs text-foreground placeholder:text-subtle hover:bg-surface/35 focus:bg-surface/35 focus-visible:outline-2 focus-visible:outline-accent-bright sm:min-h-9"
+              />
+            </label>
+            <FilterSelect label="Source provider" value={provider} onChange={setProvider} onClear={provider !== "all" ? () => setProvider("all") : undefined} options={[
+              { value: "all", label: "All providers" },
+              { value: "github", label: "GitHub" },
+              { value: "jira", label: "Jira" },
+              { value: "upload", label: "Documents" },
+              { value: "slack", label: "Slack" },
+              { value: "discord", label: "Discord" },
+            ]} />
+            <FilterSelect label="Source status" value={status} onChange={setStatus} onClear={status !== "all" ? () => setStatus("all") : undefined} options={[
+              { value: "all", label: "All statuses" },
+              { value: "FAILED", label: "Needs attention" },
+              { value: "PENDING", label: "Syncing" },
+              { value: "SUCCESS", label: "Connected" },
+            ]} />
+          </div>
+          {hasFilters ? (
+            <div className="flex items-center justify-between gap-3 pt-2 text-xs text-muted">
+              <p role="status">Showing {visibleSources.length} of {itemLabel(sources.length, "source")}</p>
+              <button type="button" onClick={clearFilters} className="min-h-11 px-2 text-accent-bright hover:text-foreground">
+                Clear filters
+              </button>
+            </div>
+          ) : null}
           <FeedbackAlert message={syncError} />
-
-          <ul className="divide-y divide-border/20">
-            {sources.map((source) => {
+          {visibleSources.length === 0 ? (
+            <p className="py-8 text-sm text-muted">No sources match these filters.</p>
+          ) : null}
+          <ul aria-label="Indexed sources" className="divide-y divide-border/20">
+            {visibleSources.map((source) => {
               const isResyncing = syncingRepo === source.repo;
               const meta = sourceKindMeta(source.kind);
               const title = meta.title(source);
@@ -385,10 +451,10 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
               return (
                 <li
                   key={`${source.kind}:${source.repo}`}
-                  className="grid gap-5 py-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
+                  className="grid gap-3 py-4 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center"
                 >
-                  <div className="flex min-w-0 items-center gap-4">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border/30 bg-surface-raised text-muted">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid size-8 shrink-0 place-items-center text-subtle">
                       {sourceIcon(source.kind)}
                     </span>
                     <div className="min-w-0">
@@ -397,7 +463,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                           href={href}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-flex max-w-full items-center gap-1.5 font-medium text-foreground transition-colors hover:text-accent-bright"
+                          className="inline-flex max-w-full items-center gap-1.5 text-sm font-medium text-foreground transition-colors hover:text-accent-bright"
                         >
                           <span className="truncate">{title}</span>
                           <ArrowUpRightIcon />
@@ -411,7 +477,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                         // An uploaded file was read and discarded, and Slack
                         // has no addressable URL for a team that does not depend
                         // on its own subdomain, so there is nothing to open.
-                        <p className="truncate font-medium text-foreground">
+                        <p className="truncate text-sm font-medium text-foreground">
                           {title}
                         </p>
                       )}
@@ -424,14 +490,14 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                       />
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-6 lg:justify-end">
-                    <dl className="grid auto-cols-fr grid-flow-col gap-6 text-right">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 lg:justify-end">
+                    <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
                       {meta.countColumns.map((column) => (
-                        <div key={column.label}>
-                          <dt className="text-[0.65rem] font-semibold uppercase tracking-[0.12em] text-subtle">
+                        <div key={column.label} className="flex items-baseline gap-1.5">
+                          <dt className="text-xs text-subtle">
                             {column.label}
                           </dt>
-                          <dd className="mt-1 font-mono text-sm text-foreground">
+                          <dd className="order-first font-mono text-xs tabular-nums text-muted">
                             {column.value(source).toLocaleString()}
                           </dd>
                         </div>
@@ -441,7 +507,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
                       <Button
                         type="button"
                         size="small"
-                        variant="muted"
+                        variant="ghost"
                         aria-label={`Re-sync ${title}`}
                         onClick={() => void resync(source.repo)}
                         disabled={isSyncing || source.status === "PENDING"}

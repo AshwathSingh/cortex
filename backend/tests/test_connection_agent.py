@@ -27,7 +27,7 @@ def art(n, title, body="", *, ws=WS, label="Issue", repo="o/r", number=None, **k
 # --- routing / schema (T-23.3) ------------------------------------------------
 
 @pytest.mark.parametrize("p,expected", [
-    (1.0, "active"), (0.7, "active"), (0.6999, "pending_review"),
+    (1.0, "active"), (0.7, "pending_review"), (0.6999, "pending_review"),
     (0.4, "pending_review"), (0.3999, "discard"), (0.0, "discard"),
 ])
 def test_three_way_routing_including_boundaries(p, expected):
@@ -36,6 +36,19 @@ def test_three_way_routing_including_boundaries(p, expected):
 
 def test_floor_zero_sends_everything_below_threshold_to_review():
     assert rel.route(0.0, 0.7, 0.0) == "pending_review"
+
+
+@pytest.mark.parametrize('score,expected',[(0.799999,'pending_review'),(0.8,'pending_review'),(0.800001,'active'),(1.0,'active')])
+def test_only_above_eighty_percent_auto_adds(score,expected):
+    assert rel.route(score,0.8,0.4)==expected
+
+
+def test_defaults_use_eighty_percent_and_validate_run_budget():
+    from app.config import Settings
+    from pydantic import ValidationError
+    assert Settings(_env_file=None).connection_agent_confidence_threshold==0.8
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None,connection_agent_max_pairs_per_run=2,connection_agent_max_candidates=10)
 
 
 def test_dedup_key_is_direction_insensitive_unless_directional():
