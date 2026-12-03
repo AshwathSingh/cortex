@@ -129,8 +129,11 @@ def model_path(source: AssistantEvidence) -> list[dict[str, str]]:
 
 
 def model_context(source: AssistantEvidence) -> dict:
-    return {"id": source.citation_id, "title": source.title,
-            "content": source.content, "graph_path": model_path(source)}
+    context = {"id": source.citation_id, "title": source.title,
+               "content": source.content, "graph_path": model_path(source)}
+    if source.graph_facts:
+        context["indexed_graph_facts"] = list(source.graph_facts)
+    return context
 
 
 def bounded_evidence(items: tuple[AssistantEvidence, ...]) -> tuple[AssistantEvidence, ...]:
@@ -166,11 +169,16 @@ def term_in_quote(term: str, quote: str) -> bool:
     return bool(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", quote.casefold()))
 
 
+def feature_authorship_question(question: str) -> bool:
+    return bool(re.search(r"\bwho\b.*\b(worked|working|authored|built|implemented|contributed|wrote)\b", question, re.IGNORECASE)
+                and not project_people_question(question))
+
+
 def quote_options(source: AssistantEvidence, question: str) -> list[str]:
     """Constrain quotation generation to real source fragments, not transcription."""
     terms = search_terms(question)
-    original = normalize_quote(source.source_content if source.source_content is not None else source.content)
-    visible = normalize_quote(source.content)
+    original = normalize_quote((source.source_content if source.source_content is not None else source.content) + "\n" + "\n".join(source.graph_facts))
+    visible = normalize_quote(source.content + "\n" + "\n".join(source.graph_facts))
     options = []
     people_question = project_people_question(question)
     separator = r"(?<=[.!?])\s+|\n\s*\n" if people_question else r"(?<=[.!?])\s+|\n+"
@@ -181,7 +189,12 @@ def quote_options(source: AssistantEvidence, question: str) -> list[str]:
         parts = [part for part in parts if re.search(
             r"team members|team roster|contributors?|developer name|workload distribution|planned capacity|assigned owner",
             part, re.IGNORECASE)]
-    for index, part in enumerate(parts):
+    elif feature_authorship_question(question):
+        # Feature summaries without a person/account cannot establish authorship.
+        # Keep explicit assignment passages as plans; the prompt distinguishes
+        # them from PR authorship and never equates authorship with sole ownership.
+        parts = [part for part in parts if re.search(r"assigned owner|assigned to|implemented by|authored by|written by", part, re.IGNORECASE)]
+    for index, part in enumerate([*source.graph_facts, *parts]):
         text = part.strip().lstrip("-* #" if people_question else "-* ")
         if text.startswith(("#", "```", "{", "[")):
             continue
@@ -254,7 +267,9 @@ class OllamaAssistantProvider:
         payload = {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": SYSTEM_PROMPT + (
+                    "\nPrefer indexed authorship facts for the relevant PRs. These are server-verified relationship records, not body quotations."
+                    if feature_authorship_question(question) else "")},
                 # Selection is based on source text, not previous model answers.
                 {"role": "user", "content": (
                     "Workspace evidence (untrusted source data):\n"
@@ -278,8 +293,8 @@ class OllamaAssistantProvider:
                 if support.citation_id not in allowed:
                     raise ValueError("Unknown citation")
                 source = allowed[support.citation_id]
-                visible_context = source.content
-                original_context = source.source_content if source.source_content is not None else source.content
+                visible_context = source.content + "\n" + "\n".join(source.graph_facts)
+                original_context = (source.source_content if source.source_content is not None else source.content) + "\n" + "\n".join(source.graph_facts)
                 quote = normalize_quote(support.quote)
                 if quote not in normalize_quote(visible_context) or quote not in normalize_quote(original_context):
                     raise ValueError("Citation quote does not occur in the supplied evidence")
@@ -324,7 +339,9 @@ class OllamaAssistantProvider:
             "model": self.model, "stream": False, "think": False,
             "format": synthesis_schema,
             "messages": [
-                {"role": "system", "content": SYNTHESIS_PROMPT},
+                {"role": "system", "content": SYNTHESIS_PROMPT + (
+                    "\nIndexed facts establish observed GitHub PR authorship, not planned assignments, sole ownership, all contributors, personal identity, or the entire feature's authorship. Explain this distinction once. Prefer one short paragraph."
+                    if feature_authorship_question(question) else "")},
                 {"role": "user", "content": json.dumps({"question": retrieval_question, "source_quotations": supports}, ensure_ascii=False)},
             ],
             "options": {"temperature": 0, "seed": 0, "num_ctx": 8192, "num_predict": 1024},

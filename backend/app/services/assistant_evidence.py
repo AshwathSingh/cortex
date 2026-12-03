@@ -20,6 +20,16 @@ MAX_NEIGHBORS = 8
 MAX_CONTENT_CHARS = 1800
 MAX_SOURCE_CHARS = 12_000
 MAX_RELATIONSHIPS = 2
+AUTHORSHIP_EVIDENCE = """
+MATCH (author:Author)-[r:AUTHORED]->(artifact)
+WHERE author.workspace_id = $workspace_id AND artifact.workspace_id = $workspace_id
+  AND (artifact:PullRequest OR artifact:Issue)
+  AND coalesce(r.workspace_id, $workspace_id) = $workspace_id
+  AND any(label IN labels(artifact) WHERE label + ':' + toString(artifact.id) IN $keys)
+RETURN labels(artifact) AS labels, artifact.id AS id, author.login AS author
+ORDER BY author.login, artifact.id
+LIMIT $limit
+"""
 ARTIFACT_LABELS = ("PullRequest", "Issue", "Document", "DocumentSection", "Message")
 STOP_WORDS = frozenset("all including worked details detail being used using use utilised utilized utilising utilizing application app project please kindly explain tell a an and are as at be been by can could did do does explain find for from give had has have how i in is it its me my of on or our please show tell that the their them there these they this those to us was we were what when where which who why will with would you your about walk through work works working project workspace summarize summary overview".split())
 
@@ -125,10 +135,11 @@ class AssistantEvidence:
     relationships: tuple[dict[str, str], ...] = ()
     source_content: str | None = None
     path: tuple[dict[str, str], ...] = ()
+    graph_facts: tuple[str, ...] = ()
 
     def context(self) -> dict[str, Any]:
         return {"id": self.citation_id, "node_key": self.node_key, "title": self.title, "content": self.content,
-                "relationships": list(self.relationships), "path": list(self.path)}
+                "relationships": list(self.relationships), "path": list(self.path), "graph_facts": list(self.graph_facts)}
 
 
 PROVIDER_NAMES = frozenset((KIND_SLACK, KIND_DISCORD, KIND_GITHUB))
@@ -180,7 +191,10 @@ def readable_source_text(value: str) -> str:
 def project_people_question(question: str) -> bool:
     people = re.search(r"\b(contributors?|team roster|team members|people)\b|\bwho\b.*\b(worked|working|contributed|involved|on (?:the|this|our) team)\b", question, re.IGNORECASE)
     scope = re.search(r"\b(project|sprints?|team|contributors?)\b", question, re.IGNORECASE)
-    return bool(people and scope)
+    roster_terms = {"contributors", "contributor", "team", "roster", "members", "member", "people", "sprint", "sprints", "developers"}
+    # Mentioning "this project" must not turn a specific feature-ownership
+    # question into a whole-team roster lookup.
+    return bool(people and scope and all(term.isdigit() or term in roster_terms for term in search_terms(question)))
 
 
 def provider_passages(text: str, terms: list[str]) -> str:
@@ -369,6 +383,12 @@ class Neo4jEvidenceRetriever:
 
         with self.driver_factory().session() as session:
             nodes, edges = session.execute_read(read)
+            keys = [node_key(row["labels"], row["props"]["id"]) for row in nodes]
+            @unit_of_work(timeout=10)
+            def authors(tx):
+                return list(tx.run(AUTHORSHIP_EVIDENCE, workspace_id=workspace, keys=keys,
+                                   limit=MAX_GRAPH_EVIDENCE * MAX_RELATIONSHIPS))
+            authorships = session.execute_read(authors) if keys else []
         result = []
         for row in nodes:
             key = node_key(row["labels"], row["props"]["id"])
@@ -389,9 +409,13 @@ class Neo4jEvidenceRetriever:
                     break
             label = next(label for label in ARTIFACT_LABELS if label in row["labels"])
             title = _display_title(label, row["props"]) or key
+            facts = tuple(dict.fromkeys(
+                f'Indexed authorship: {title[:200]} was authored by GitHub account {str(author["author"])[:120]}.'
+                for author in authorships if author.get("author")
+                and node_key(author["labels"], author["id"]) == key))[:MAX_RELATIONSHIPS]
             excerpt_terms = [*terms, "team members", "workload distribution", "developer name"] if people_question else terms
             result.append(AssistantEvidence(citation_id=f"E{len(result) + 1}", node_key=key,
                           title=title[:200], content=evidence_excerpt(row["props"].get("body") or "", excerpt_terms),
                           relationships=tuple(relationships), source_content=row["props"].get("body") or "",
-                          path=row.get("path", ())))
+                          path=row.get("path", ()), graph_facts=facts))
         return tuple(result)

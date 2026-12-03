@@ -84,6 +84,28 @@ def test_no_evidence_skips_the_model_entirely():
     assert result.citations == ()
 
 
+def test_feature_authorship_offers_observed_graph_facts_instead_of_feature_boilerplate():
+    fact='Indexed authorship: Queue implementation was authored by GitHub account queue-dev.'
+    source=AssistantEvidence('E1','PullRequest:7','Queue implementation','Implements the queue.',graph_facts=(fact,))
+    assert quote_options(source,'Who implemented the queue?') == [fact]
+    assert quote_options(AssistantEvidence('E2','Issue:8','Queue','Implements the queue.'),'Who implemented the queue?') == []
+    answer=run(lambda request:httpx.Response(200,json=model_response(supporting_evidence=[{'citation_id':'E1','quote':fact}])),
+        retriever=Retriever((source,)),question='Who implemented the queue?',
+        synthesis=lambda request:httpx.Response(200,json={'done':True,'message':{'content':json.dumps({'paragraphs':[
+            {'text':'GitHub account queue-dev authored the Queue implementation PR. This does not establish sole ownership.','citation_ids':['E1']}]})}}))
+    assert answer.citations[0].node_key=='PullRequest:7'
+    assert answer.citations[0].description==fact
+
+
+def test_fabricated_authorship_fact_is_rejected():
+    source=AssistantEvidence('E1','PullRequest:7','Queue implementation','Implements the queue.',
+        graph_facts=('Indexed authorship: Queue implementation was authored by GitHub account queue-dev.',))
+    with pytest.raises(AssistantProviderError):
+        run(lambda request:httpx.Response(200,json=model_response(supporting_evidence=[{
+            'citation_id':'E1','quote':'Indexed authorship: Queue implementation was authored by GitHub account invented-dev.'}])),
+            retriever=Retriever((source,)),question='Who implemented the queue?')
+
+
 def test_model_can_abstain_without_returning_its_unverified_text():
     result = run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[])))
     assert result.answer == UNSUPPORTED_EVIDENCE

@@ -45,6 +45,25 @@ def test_search_terms_are_bounded_values_and_strip_question_filler():
     assert search_terms("OAuth oauth OAUTH") == ["oauth"]
 
 
+@pytest.mark.integration
+def test_authorship_facts_follow_real_workspace_scoped_edges_and_disappear_when_unlinked(graph, neo4j_driver):
+    with neo4j_driver.session() as session:
+        session.run('''
+        CREATE (pr:PullRequest {workspace_id:$ws,id:39001,title:'Queue implementation',body:'Implements the queue.'})
+        CREATE (author:Author {workspace_id:$ws,id:39002,login:'queue-dev'})
+        CREATE (private:Author {workspace_id:$other,id:39003,login:'PRIVATE_AUTHOR'})
+        CREATE (author)-[:AUTHORED]->(pr)
+        CREATE (private)-[:AUTHORED]->(pr)
+        ''',ws=TEST_WORKSPACE_ID,other=TEST_WORKSPACE_ID_B).consume()
+    retriever=Neo4jEvidenceRetriever(lambda:neo4j_driver)
+    result=retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Who implemented the queue?')
+    assert len(result)==1
+    assert result[0].graph_facts == ('Indexed authorship: Queue implementation was authored by GitHub account queue-dev.',)
+    with neo4j_driver.session() as session:
+        session.run('MATCH (:Author {workspace_id:$ws})-[r:AUTHORED]->(:PullRequest {workspace_id:$ws,id:39001}) DELETE r',ws=TEST_WORKSPACE_ID).consume()
+    assert retriever.retrieve(uuid.UUID(TEST_WORKSPACE_ID),'Who implemented the queue?')[0].graph_facts == ()
+
+
 def test_retriever_assigns_citation_ids_and_caps_content():
     driver = Driver()
     result = Neo4jEvidenceRetriever(lambda: driver).retrieve(uuid.UUID(TEST_WORKSPACE_ID), "OAuth")
@@ -132,6 +151,7 @@ def test_contributor_questions_use_roster_intent(question):
 
 def test_project_permission_question_does_not_get_roster_results():
     assert not project_people_question('Who can remove project members?')
+    assert not project_people_question('Who worked on the pruning agent in this project?')
 
 
 @pytest.mark.integration
