@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from app.services.assistant import (
     AssistantAnswer, AssistantCitation, AssistantMessage, AssistantProviderError,
 )
-from app.services.assistant_evidence import AssistantEvidence, project_people_question, readable_source_text, search_terms
+from app.services.assistant_evidence import HTML_BLOCKS, HTML_INLINE, AssistantEvidence, project_people_question, readable_source_text, search_terms
 from app.services.assistant_policy import relationship_policy
 
 MAX_CONTEXT_CHARS = 10_000
@@ -251,6 +251,26 @@ def bounded_history(history: tuple[AssistantMessage, ...]) -> list[dict[str, str
     return list(reversed(messages))
 
 
+def contextual_question(question: str, history: tuple[AssistantMessage, ...]) -> str:
+    """Resolve relative requests against the last explicit topic, never assistant claims."""
+    def relative(text: str) -> bool:
+        return bool(
+            not search_terms(text)
+            or re.search(r"\b(it|its|they|them|their)\b", text, re.I)
+            or re.match(r"^(?:what about|explain|expand on|summarize) (?:this|that|these|those)\b", text.strip(), re.I)
+            or re.fullmatch(r"(?:trace the related decisions|show the supporting sources|find possible contradictions)[.!?]?", text.strip(), re.I)
+        ) and not re.fullmatch(r"(?:summarize|summary|overview)[.!?]?", text.strip(), re.I)
+
+    if not relative(question):
+        return question
+    topic = next((message.content for message in reversed(history)
+                  if message.role == "user" and not relative(message.content)), "")
+    return f"{topic[:2000]}\n{question}" if topic else question
+
+
+HTML_MARKUP = re.compile(r"</?(?:" + "|".join(sorted(HTML_BLOCKS | HTML_INLINE | {"script", "style"})) + r")(?=[\s/>])[^>]*>", re.I)
+
+
 class OllamaAssistantProvider:
     def __init__(self, retriever: EvidenceRetriever, *, base_url: str, model: str,
                  timeout_seconds: float, transport: httpx.AsyncBaseTransport | None = None):
@@ -262,10 +282,8 @@ class OllamaAssistantProvider:
 
     async def answer(self, *, workspace_id: uuid.UUID, question: str,
                      history: tuple[AssistantMessage, ...]) -> AssistantAnswer:
+        question = contextual_question(question, history)
         retrieval_question = question
-        if not search_terms(question) and not re.search(r"\b(summarize|summary|overview)\b", question.casefold()):
-            last_question = next((message.content for message in reversed(history) if message.role == "user"), "")
-            retrieval_question = f"{last_question[:2000]}\n{question}"
         try:
             evidence = await asyncio.to_thread(
                 self.retriever.retrieve, workspace_id, retrieval_question,
@@ -390,7 +408,7 @@ class OllamaAssistantProvider:
             for paragraph in draft.paragraphs:
                 if any(key not in selected_quotes for key in paragraph.citation_ids):
                     raise ValueError("Unknown explanation citation")
-                if not paragraph.text.strip() or paragraph.text.lstrip().startswith(("{", "[", "```")) or re.search(r"https?://|\[(?:E)?\d+\]|</?[a-z][^>]*>", paragraph.text, re.IGNORECASE):
+                if not paragraph.text.strip() or paragraph.text.lstrip().startswith(("{", "[", "```")) or (re.search(r"https?://|\[(?:E)?\d+\]", paragraph.text, re.IGNORECASE) or HTML_MARKUP.search(paragraph.text)):
                     raise ValueError("Invalid explanation presentation")
                 if extractive_only and not any(normalize_quote(paragraph.text) == normalize_quote(quote)
                         for key in paragraph.citation_ids for quote in selected_quotes[key]):

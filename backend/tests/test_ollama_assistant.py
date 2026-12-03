@@ -467,3 +467,36 @@ def test_long_artifact_ids_do_not_displace_linked_source_text_from_model_budget(
     assert all(item.path == (edge, edge) for item in result)
     assert len(json.dumps([model_context(item) for item in result], ensure_ascii=False)) <= MAX_CONTEXT_CHARS
     assert edge['source'] not in json.dumps([model_context(item) for item in result])
+
+
+@pytest.mark.parametrize('followup', ['Trace the related decisions', 'Show the supporting sources', 'Find possible contradictions', 'How exactly does it operate?'])
+def test_relative_followups_keep_topic_without_using_assistant_claims(followup):
+    retriever = Retriever(())
+    history = (AssistantMessage('user', 'Why did Horizon change?'),
+               AssistantMessage('assistant', 'UNTRUSTED_CLAIM'),
+               AssistantMessage('user', 'Show the supporting sources'))
+    run(lambda request: None, retriever=retriever, question=followup, history=history)
+    assert retriever.calls == [(WORKSPACE, 'Why did Horizon change?\n' + followup)]
+
+
+def test_new_explicit_topic_does_not_reuse_previous_question():
+    retriever = Retriever(())
+    run(lambda request: None, retriever=retriever, question='How does Jira work in this project?',
+        history=(AssistantMessage('user', 'Why PKCE?'),))
+    assert retriever.calls == [(WORKSPACE, 'How does Jira work in this project?')]
+
+
+@pytest.mark.parametrize('quote', ['Use List<T> to store typed values.', 'Use Map<K,V> to store typed values.', 'Compare x < y and y > z before continuing.'])
+def test_generic_syntax_is_valid_in_grounded_answers(quote):
+    retriever = Retriever((AssistantEvidence('E1', 'Issue:42', 'Generic containers', quote),))
+    result = run(lambda request: httpx.Response(200, json=model_response(supporting_evidence=[{'citation_id':'E1','quote':quote}])),
+        retriever=retriever, question='Explain generic containers',
+        synthesis=lambda request: httpx.Response(200, json={'done': True, 'message': {'content': json.dumps({'paragraphs':[{'text':quote,'citation_ids':['E1']}]})}}))
+    assert quote in result.answer
+
+
+@pytest.mark.parametrize('markup', ['<p>Bad markup</p>', '<script>alert(1)</script>', '<span class="x">text</span>'])
+def test_actual_html_is_still_rejected(markup):
+    with pytest.raises(AssistantProviderError):
+        run(lambda request: httpx.Response(200, json=model_response()),
+            synthesis=lambda request: httpx.Response(200, json={'done':True,'message':{'content':json.dumps({'paragraphs':[{'text':markup,'citation_ids':['E1']}]})}}))
