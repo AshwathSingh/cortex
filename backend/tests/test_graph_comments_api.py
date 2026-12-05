@@ -139,7 +139,8 @@ def test_a_viewer_can_take_part(two_members):
         ("node", "NotALabel:1"),
         ("node", "Issue"),
         ("node", "Issue:"),
-        ("node", "Issue:not-a-number"),
+        ("node", "Issue:42|AUTHORED|Issue:43"),
+        ("node", "Document:"),
         ("node", ""),
         ("edge", "Issue:42"),
         ("edge", "Issue:42|AUTHORED"),
@@ -451,3 +452,21 @@ def test_guard_validation_error_is_a_422(two_members, monkeypatch, endpoint):
         endpoint, json={"target_kind": "node", "target_key": NODE, "body": "comment"}
     )
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize(("kind", "key"), [
+    ("node", "Document:upload/4f1c"),
+    ("node", "DocumentSection:upload/4f1c/0"),
+    ("node", "Message:slack/C1/1.2"),
+    ("edge", "DocumentSection:upload/4f1c/0|SECTION_OF|Document:upload/4f1c"),
+])
+def test_persisted_string_targets_remain_readable(two_members, kind, key):
+    client, sessions, (alice, _) = two_members
+    sign_in(client, sessions, alice)
+    assert post(client, "Keep this evidence.", key, kind).status_code == 201
+    # A new login/session must resolve the same persisted target without upload state.
+    sign_in(client, sessions, alice)
+    response = read(client, key, kind)
+    assert response.status_code == 200
+    assert response.json()[0]["body"] == "Keep this evidence."
+    assert client.post(SEEN_URL, json={"target_kind": kind, "target_key": key}).status_code == 200
