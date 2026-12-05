@@ -490,11 +490,30 @@ def _origin(
     return origin
 
 
+# Presentation metadata is opt-in. IDs remain in the typed navigation fields;
+# credentials, hashes, provider references and new properties never flow through
+# the generic attributes dictionary to the inspector.
+DETAIL_ATTRIBUTE_NAMES = frozenset({
+    "state", "status", "status_category", "priority", "issue_type", "format",
+    "section_count", "position", "created_at", "updated_at", "closed_at",
+    "merged_at", "uploaded_at", "origin", "relationship_type", "confidence",
+})
+
+
+def detail_attributes(props: dict[str, Any]) -> dict[str, str | int | float]:
+    return {
+        key: value for key, value in props.items()
+        if key in DETAIL_ATTRIBUTE_NAMES
+        and type(value) in (str, int, float)
+        and value != ""
+    }
+
+
 def _details_payload(
     labels: list[str], props: dict[str, Any], connected=()
 ) -> dict[str, Any]:
     label = _primary_label(labels)
-    attributes = {key: value for key, value in props.items() if key != "workspace_id"}
+    attributes = detail_attributes(props)
     origins = []
     own_origin = _origin(labels, props)
     if own_origin:
@@ -624,7 +643,7 @@ def fetch_edge_details(
         "content": content,
         "source": source,
         "target": target,
-        "attributes": relation_props,
+        "attributes": detail_attributes(relation_props),
         "origins": source["origins"] + target["origins"],
     }
 

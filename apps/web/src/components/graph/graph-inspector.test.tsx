@@ -45,7 +45,7 @@ describe("GraphInspector", () => {
     expect(screen.getByRole("heading", { name: nodeDetails.title })).toBeInTheDocument();
     expect(screen.getByText(nodeDetails.content!)).toBeInTheDocument();
     expect(screen.getByText("pull request · open")).toBeVisible();
-    expect(screen.getByText("acme/repo").closest("details")).not.toHaveAttribute("open");
+    expect(screen.queryByText("acme/repo")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open original" })).toHaveAttribute(
       "href", "https://github.com/acme/repo/pull/3",
     );
@@ -108,7 +108,7 @@ it("keeps full content and technical metadata behind disclosures", () => {
   const content = "Evidence ".repeat(200);
   render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: { ...nodeDetails, content, attributes: { ...nodeDetails.attributes, content_hash: "abc" } } }} onClose={vi.fn()} />);
   expect(screen.queryByText(content.trim())).not.toBeInTheDocument();
-  expect(screen.getByText("abc").closest("details")).not.toHaveAttribute("open");
+  expect(screen.queryByText("abc")).not.toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Description" }).textContent!.length).toBeLessThan(360);
   fireEvent.click(screen.getByRole("button", { name: "Read full content" }));
   expect(screen.getByText(content.trim())).toBeVisible();
@@ -134,4 +134,24 @@ it("resets to overview when a different artifact is selected", () => {
   rerender(<GraphInspector selection={{ kind: "node", key: "Issue:9" }} state={{ kind: "loading" }} onClose={vi.fn()} />);
   expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("status")).toBeVisible();
+});
+
+
+it("only renders approved scalar metadata, even after More details is expanded", () => {
+  const privateAttributes = {
+    id: "11111111-2222-4333-8444-555555555555", workspace_id: "private-workspace",
+    connection_id: "private-connection", source_ref: "private-provider-ref",
+    api_key: "private-api-key", access_token: "private-access-token", email: "private@example.test",
+    content_hash: "private-content-hash", analysis_hash: "private-analysis-hash",
+    nested: { secret: "private-nested-secret" }, new_provider_field: "private-future-field",
+    priority: { token: "private-nested-priority" },
+  };
+  const { container } = render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: { ...nodeDetails, attributes: { ...privateAttributes, state: "open", format: "pdf", section_count: 3, updated_at: "2026-12-05T10:00:00Z" } } }} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("More details"));
+  expect(screen.getByText("pdf")).toBeVisible();
+  expect(screen.getByText("3")).toBeVisible();
+  for (const value of Object.values(privateAttributes)) {
+    if (typeof value === "string") expect(container.textContent).not.toContain(value);
+  }
+  expect(container.textContent).not.toContain("private-nested");
 });

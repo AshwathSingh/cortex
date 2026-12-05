@@ -18,10 +18,24 @@ function readable(value: string): string {
   return value.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase();
 }
 
+// Keep in sync with the API's opt-in detail_attributes projection. Never render
+// arbitrary objects: nested metadata can contain private provider information.
+const DETAIL_ATTRIBUTE_NAMES = new Set([
+  "state", "status", "status_category", "priority", "issue_type", "format",
+  "section_count", "position", "created_at", "updated_at", "closed_at",
+  "merged_at", "uploaded_at", "origin", "relationship_type", "confidence",
+]);
+
+function displayAttributes(attributes: Record<string, unknown>) {
+  return Object.entries(attributes).filter(([key, value]) => DETAIL_ATTRIBUTE_NAMES.has(key)
+    && (typeof value === "string" || (typeof value === "number" && Number.isFinite(value)))
+    && value !== "");
+}
+
 function formatValue(key: string, value: unknown): string {
   if (key.endsWith("_at") && typeof value === "string" && !Number.isNaN(Date.parse(value))) return new Date(value).toLocaleString();
   if (key === "confidence" && typeof value === "number") return `${Math.round(value * 100)}%`;
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
+  return String(value);
 }
 
 function ArtifactContent({ content, isEdge, isDocument }: { content: string | null; isEdge: boolean; isDocument: boolean }) {
@@ -42,7 +56,7 @@ function ArtifactContent({ content, isEdge, isDocument }: { content: string | nu
 }
 
 function MoreDetails({ details }: { details: GraphNodeDetails | GraphEdgeDetails }) {
-  const attributes = Object.entries(details.attributes).filter(([key, value]) => key !== "body" && value !== null && value !== undefined && value !== "");
+  const attributes = displayAttributes(details.attributes);
   const origins = details.origins.filter((origin, index, all) => all.findIndex((item) => item.url === origin.url) === index);
   if (!attributes.length && !origins.length) return null;
   return (
