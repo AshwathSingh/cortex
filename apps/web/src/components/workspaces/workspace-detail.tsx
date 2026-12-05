@@ -194,6 +194,14 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
     const normalizedQuestion = question.trim();
     if (!normalizedQuestion) return;
 
+    const retryIndex = existingHandle
+      ? turns.findIndex((turn) => turn.id === existingHandle.turnId)
+      : -1;
+    if (existingHandle && retryIndex < 0) return;
+    // A retry belongs to its original point in the conversation. Later turns
+    // must not change the topic used to resolve its follow-up question.
+    const history = historyFromTurns(existingHandle ? turns.slice(0, retryIndex) : turns);
+
     const handle = existingHandle ?? beginTurn(normalizedQuestion);
     if (existingHandle) retryTurn(existingHandle);
     else setPrompt("");
@@ -206,7 +214,7 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
       const response = await askAssistant({
         workspaceId,
         question: normalizedQuestion,
-        history: historyFromTurns(turns),
+        history,
         signal: controller.signal,
       });
       if (!controller.signal.aborted) completeTurn(handle, response);

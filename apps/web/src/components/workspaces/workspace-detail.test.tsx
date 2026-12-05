@@ -569,3 +569,53 @@ it("closes evidence when starting a new conversation and restores the welcome", 
   expect(screen.getByRole("heading", { level: 1, name: new RegExp(WORKSPACE.name) })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Jump to question/ })).not.toBeInTheDocument();
 });
+
+
+it.each(['failed follow-up', 'cancelled follow-up', 'failed first question'] as const)(
+  'retries a %s without using later conversation turns', async (scenario) => {
+    const firstQuestionFailed = scenario === 'failed first question';
+    const bodies: { question: string; history: { role: string; content: string }[] }[] = [];
+    const failedRequest = firstQuestionFailed ? 1 : 2;
+    vi.stubGlobal('fetch', vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      if (bodies.length === failedRequest) {
+        if (scenario === 'cancelled follow-up') {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+          });
+        }
+        return jsonResponse(503, { detail: 'Temporarily unavailable' });
+      }
+      return jsonResponse(200, ASSISTANT_RESPONSE);
+    }));
+    const user = userEvent.setup();
+    renderWorkspaceDetail();
+    const input = screen.getByLabelText(/ask cortex about this workspace/i);
+    async function send(question: string) {
+      await user.type(input, question);
+      await user.click(screen.getByRole('button', { name: /send question/i }));
+    }
+    await send('Explain Horizon');
+    if (!firstQuestionFailed) {
+      await screen.findByText(/evidence-backed answer/i);
+      await send('How exactly does it operate?');
+    }
+    if (scenario === 'cancelled follow-up') {
+      await user.click(screen.getByRole('button', { name: /stop waiting/i }));
+      expect(await screen.findByText('Stopped waiting for this response.')).toBeInTheDocument();
+    } else {
+      expect(await screen.findByRole('alert')).toHaveTextContent('Temporarily unavailable');
+    }
+    await send('Explain Nebula');
+    await vi.waitFor(() => expect(input).toBeEnabled());
+    const beforeRetry = bodies.length;
+    await user.click(screen.getByRole('button', { name: scenario === 'cancelled follow-up' ? 'Retry question' : 'Try again' }));
+    await vi.waitFor(() => expect(bodies).toHaveLength(beforeRetry + 1));
+    const retried = bodies.at(-1)!;
+    expect(retried.question).toBe(firstQuestionFailed ? 'Explain Horizon' : 'How exactly does it operate?');
+    expect(retried.history).toEqual(firstQuestionFailed ? [] : [
+      { role: 'user', content: 'Explain Horizon' },
+      { role: 'assistant', content: ASSISTANT_RESPONSE.answer },
+    ]);
+  },
+);
