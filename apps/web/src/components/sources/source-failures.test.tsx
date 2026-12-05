@@ -250,3 +250,20 @@ describe("SourceFailureList (AC2, AC4)", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+it("recovers a PDF through upload without treating its filename as a GitHub source", async () => {
+  const fetchFn = vi.fn(() => Promise.resolve(jsonResponse({ filename: "restart.pdf", format: "pdf", sections: 1, replaced: true }, 201)));
+  vi.stubGlobal("fetch", fetchFn);
+  const { container } = render(<SourceFailureList workspaceId={WORKSPACE_ID} failures={[failure({ kind: "upload", repo: "restart.pdf", can_retry: true, needs_reauth: true })]} onChanged={vi.fn()} />);
+  expect(screen.queryByRole("link", { name: /GitHub/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Try restart.pdf again/ })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Reupload document" }));
+  await userEvent.upload(container.querySelector('input[type="file"]')!, new File(["pdf"], "restart.pdf", { type: "application/pdf" }));
+  await screen.findByText(/Replaced restart.pdf/);
+  expect((fetchFn.mock.calls[0] as unknown as [string])[0]).toBe(`/api/workspaces/${WORKSPACE_ID}/uploads`);
+});
+
+it("hides repair actions for viewers", () => {
+  render(<SourceFailureList workspaceId={WORKSPACE_ID} failures={[failure({ kind: "upload", repo: "restart.pdf" })]} onChanged={vi.fn()} canEdit={false} />);
+  expect(screen.queryByRole("button", { name: "Reupload document" })).not.toBeInTheDocument();
+});
