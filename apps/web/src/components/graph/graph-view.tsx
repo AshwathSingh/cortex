@@ -677,6 +677,7 @@ export function GraphView({
                 </div>
               ) : null}
               <GraphCanvas
+                selection={selection}
                 nodes={visibleNodes}
                 edges={visibleEdges}
                 highlightedNodeKeys={linkSource ? [linkSource] : highlightedNodeKeys}

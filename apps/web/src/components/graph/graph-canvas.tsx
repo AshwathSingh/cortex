@@ -127,6 +127,7 @@ type GraphCanvasProps = {
   highlightedNodeKeys?: string[];
   height?: number;
   onSelectionChange?: (selection: GraphSelection) => void;
+  selection?: GraphSelection;
   /**
    * T-27.4: which nodes and edges carry comments. Deliberately *not* a
    * dependency of the layout effect -- a changing badge must repaint the canvas,
@@ -373,6 +374,7 @@ export function GraphCanvas({
   height = 560,
   onSelectionChange,
   commentActivity,
+  selection = null,
 }: GraphCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<number | null>(null);
@@ -385,12 +387,18 @@ export function GraphCanvas({
   const didDragRef = useRef(false);
   const activityRef = useRef<Map<string, CommentActivity>>(new Map());
   const hoveredSelectionRef = useRef<GraphSelection>(null);
+  const selectedRef = useRef<GraphSelection>(selection);
   const [zoomPercent, setZoomPercent] = useState(100);
   const [isHoveringInteractive, setIsHoveringInteractive] = useState(false);
 
   useEffect(() => {
     selectionHandlerRef.current = onSelectionChange;
   }, [onSelectionChange]);
+
+  useEffect(() => {
+    selectedRef.current = selection;
+    redrawRef.current?.();
+  }, [selection]);
 
   // A repaint, not a relayout. Badges change as people comment and as the
   // reader opens threads, and rebuilding the simulation for that would move
@@ -517,7 +525,7 @@ export function GraphCanvas({
       const agentEdgeColour = cssValue(
         styles,
         "--cortex-graph-edge-agent",
-        "rgba(94, 234, 212, 0.65)",
+        "rgba(155, 165, 183, 0.25)",
       );
       const badgeColour = cssValue(styles, "--cortex-graph-comment", "#c9a2ff");
       const badgeHalo = cssValue(styles, "--cortex-graph-badge-halo", "#070a0f");
@@ -592,16 +600,21 @@ export function GraphCanvas({
             && hoveredSelection.edge.source === edge.source
             && hoveredSelection.edge.target === edge.target
             && hoveredSelection.edge.type === edge.type;
-          // US-23: agent edges are dashed and teal, so they never pass for manual ones.
-          const agent = edge.origin === "agent";
-          ctx.strokeStyle = hoveredEdge
+          const selected = selectedRef.current;
+          const focusedEdge = selected?.kind === "node"
+            ? edge.source === selected.key || edge.target === selected.key
+            : selected?.kind === "edge" && selected.edge.source === edge.source && selected.edge.target === edge.target && selected.edge.type === edge.type;
+          // Keep the overview quiet; reveal local context when an artifact is selected.
+          const agent = edge.origin === "agent" || (!edge.origin && edge.type === "AGENT_RELATIONSHIP");
+          ctx.globalAlpha = selected && !focusedEdge && !hoveredEdge ? 0.2 : 1;
+          ctx.strokeStyle = hoveredEdge || focusedEdge
             ? withAlpha(hoverColour, 0.7)
             : agent
               ? agentEdgeColour
               : hub
                 ? hubEdgeColour
                 : edgeColour;
-          ctx.lineWidth = hoveredEdge ? 2 : agent ? 1.6 : hub ? 1.4 : 1;
+          ctx.lineWidth = hoveredEdge || focusedEdge ? 1.8 : agent ? 0.8 : hub ? 1.4 : 1;
           if (agent) ctx.setLineDash([6, 4]);
           ctx.beginPath();
           ctx.moveTo(source.x, source.y);
@@ -609,13 +622,15 @@ export function GraphCanvas({
           ctx.stroke();
           if (agent) ctx.setLineDash([]);
         }
+        ctx.globalAlpha = 1;
 
         for (let i = drawOrder.length - 1; i >= 0; i -= 1) {
           const placed = drawOrder[i];
           const node = byKey.get(placed.key);
           const colour = node ? colours[node.type] : FALLBACK_COLOUR;
           const shape = nodeShape(node?.type ?? "");
-          const highlighted = highlightedKeys.has(placed.key);
+          const selected = selectedRef.current;
+          const highlighted = highlightedKeys.has(placed.key) || (selected?.kind === "node" && selected.key === placed.key);
           const hovered = hoveredSelection?.kind === "node"
             && hoveredSelection.key === placed.key;
 

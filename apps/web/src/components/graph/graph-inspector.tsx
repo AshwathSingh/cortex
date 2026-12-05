@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import type { GraphEdge, GraphEdgeDetails, GraphNode, GraphNodeDetails, GraphSelection } from "@/lib/api-types";
 
@@ -10,122 +10,69 @@ export type InspectorState =
   | { kind: "node"; details: GraphNodeDetails }
   | { kind: "edge"; details: GraphEdgeDetails };
 
-function formatValue(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "—";
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
-}
+type Connection = { node: GraphNode; edge: GraphEdge; outgoing: boolean };
+type Navigate = (selection: Exclude<GraphSelection, null>) => void;
+type Tab = "overview" | "connections" | "discussion";
 
 function readable(value: string): string {
   return value.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase();
 }
 
-const SUMMARY_FIELDS = new Set(["state", "status", "repo", "filename", "format", "section_count", "uploaded_at", "updated_at"]);
+function formatValue(key: string, value: unknown): string {
+  if (key.endsWith("_at") && typeof value === "string" && !Number.isNaN(Date.parse(value))) return new Date(value).toLocaleString();
+  if (key === "confidence" && typeof value === "number") return `${Math.round(value * 100)}%`;
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
 
-function Attributes({ attributes }: { attributes: Record<string, unknown> }) {
-  const entries = Object.entries(attributes).filter(([key]) => key !== "body" && !SUMMARY_FIELDS.has(key) && valuePresent(attributes[key]));
-  if (entries.length === 0) return null;
+function ArtifactContent({ content, isEdge, isDocument }: { content: string | null; isEdge: boolean; isDocument: boolean }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!content) return <p className="text-sm leading-6 text-muted">{isEdge ? "No evidence is available." : isDocument ? "Open a section in Connections to read this document." : "No description available."}</p>;
+  const compact = content.replace(/^#{1,6}\s+/gm, "").replace(/\s+/g, " ").trim();
+  const long = compact.length > 320;
+  const cutoff = long ? compact.lastIndexOf(" ", 320) : compact.length;
   return (
-    <details className="mt-6">
-      <summary className="cursor-pointer text-xs font-medium text-muted focus-visible:outline-2 focus-visible:outline-accent">Technical details</summary>
-      <dl className="mt-3 space-y-2">
-        {entries.map(([key, value]) => (
-          <div key={key} className="grid grid-cols-[minmax(5rem,0.7fr)_minmax(0,1.3fr)] gap-3 text-sm">
-            <dt className="break-words text-muted">{key.replaceAll("_", " ")}</dt>
-            <dd className="break-words text-foreground">{formatValue(value)}</dd>
-          </div>
-        ))}
+    <section aria-label={isEdge ? "Evidence" : "Description"}>
+      {isEdge ? <h3 className="mb-2 text-xs font-medium text-muted">Evidence</h3> : null}
+      <p className={`break-words text-sm leading-6 text-foreground ${expanded ? "whitespace-pre-wrap" : ""}`}>
+        {expanded ? content : long ? `${compact.slice(0, cutoff > 0 ? cutoff : 320)}…` : compact}
+      </p>
+      {long ? <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="mt-2 min-h-8 text-xs font-medium text-muted hover:text-foreground">{expanded ? "Show less" : "Read full content"}</button> : null}
+    </section>
+  );
+}
+
+function MoreDetails({ details }: { details: GraphNodeDetails | GraphEdgeDetails }) {
+  const attributes = Object.entries(details.attributes).filter(([key, value]) => key !== "body" && value !== null && value !== undefined && value !== "");
+  const origins = details.origins.filter((origin, index, all) => all.findIndex((item) => item.url === origin.url) === index);
+  if (!attributes.length && !origins.length) return null;
+  return (
+    <details className="mt-6 border-t border-border/25 pt-3">
+      <summary className="min-h-8 cursor-pointer text-xs text-muted">More details</summary>
+      {details.attributes.origin === "agent" ? <p className="mt-2 text-xs text-muted">Auto-detected · confidence is an estimate.</p> : null}
+      <dl className="mt-3 space-y-2 text-xs">
+        {attributes.map(([key, value]) => <div key={key} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3"><dt className="capitalize text-muted">{readable(key)}</dt><dd className="break-words text-foreground">{formatValue(key, value)}</dd></div>)}
       </dl>
+      {origins.length ? <ul aria-label="Source links" className="mt-4 space-y-2">{origins.map((origin) => <li key={origin.url}><a href={origin.url} target="_blank" rel="noopener noreferrer" className="break-words text-xs text-muted underline-offset-4 hover:text-foreground hover:underline">{origin.title}</a></li>)}</ul> : null}
     </details>
   );
 }
 
-function valuePresent(value: unknown) { return value !== null && value !== undefined && value !== ""; }
-
-function OriginLinks({ details }: { details: GraphNodeDetails | GraphEdgeDetails }) {
-  const origins = details.origins.filter((origin, index, all) => all.findIndex((item) => item.url === origin.url) === index);
-  return (
-    <section className="mt-6">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Sources</h3>
-      {origins.length ? (
-        <ul className="mt-3 space-y-2">
-          {origins.map((origin, index) => (
-            <li key={`${origin.key}:${origin.relationship ?? "source"}:${index}`}>
-              <a
-                href={origin.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm font-medium text-accent underline-offset-4 hover:underline"
-              >
-                {origin.title}
-              </a>
-              <p className="mt-0.5 text-xs text-muted">
-                {readable(origin.type)}
-                {origin.relationship ? ` · ${readable(origin.relationship)} (${origin.direction})` : " · original source"}
-              </p>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-2 text-sm text-muted">{details.type === "Document" || details.type === "DocumentSection" ? "Uploaded document · text is stored in this workspace. The original file has no web link." : "No external source link is available."}</p>
-      )}
-    </section>
-  );
-}
-
-/** US-23: how an agent edge came to exist; absent for manual and structural edges. */
-function AgentEdgeSummary({ attributes }: { attributes: Record<string, unknown> }) {
-  if (attributes.origin !== "agent") return null;
-  const confidence = typeof attributes.confidence === "number" ? `${Math.round(attributes.confidence * 100)}%` : "—";
-  const created = typeof attributes.created_at === "string" ? new Date(attributes.created_at).toLocaleString() : "—";
-  const type = typeof attributes.relationship_type === "string" ? attributes.relationship_type.replaceAll("_", " ").toLowerCase() : "—";
-  return (
-    <section aria-label="Generated by Connection Agent" className="mt-5 rounded-lg border border-[var(--cortex-graph-edge-agent)] p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Generated by Connection Agent</h3>
-      <p className="mt-2 text-xs text-muted">Inferred connection · review the evidence below.</p>
-      <dl className="mt-2 space-y-1 text-sm">
-        <div className="flex justify-between gap-3"><dt className="text-muted">Type</dt><dd className="text-foreground">{type}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-muted">Confidence</dt><dd className="text-foreground">{confidence}</dd></div>
-        <div className="flex justify-between gap-3"><dt className="text-muted">Created</dt><dd className="text-foreground">{created}</dd></div>
-      </dl>
-    </section>
-  );
-}
-
-type Connection = { node: GraphNode; edge: GraphEdge; outgoing: boolean };
-type Navigate = (selection: Exclude<GraphSelection, null>) => void;
-
 function ConnectionRow({ connection: { node, edge, outgoing }, onNavigate }: { connection: Connection; onNavigate?: Navigate }) {
   return (
-    <li className="rounded-control px-2 py-2 hover:bg-surface">
-      <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: node.key })} className="block min-h-8 w-full break-words text-left text-sm font-medium text-foreground hover:text-accent">{node.title}</button>
-      <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "edge", edge })} className="mt-1 block min-h-8 text-left text-xs text-muted hover:text-accent">
-        {outgoing ? "This artifact → " : "This artifact ← "}{readable(edge.relationship_type || edge.type)}{edge.origin === "agent" ? " · Inferred" : ""}
-        <span className="sr-only"> · View relationship evidence for {node.title}</span>
-      </button>
+    <li className="flex items-start gap-3 border-b border-border/20 py-3 last:border-0">
+      <div className="min-w-0 flex-1">
+        <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: node.key })} className="min-h-8 w-full break-words text-left text-sm font-medium hover:text-accent">{node.title}</button>
+        <p className="mt-0.5 text-xs text-muted">{outgoing ? "→" : "←"} {readable(edge.relationship_type || edge.type)}{edge.origin === "agent" || edge.type === "AGENT_RELATIONSHIP" ? " · Auto-detected" : ""}</p>
+      </div>
+      <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "edge", edge })} aria-label={`View relationship evidence for ${node.title}`} className="min-h-8 shrink-0 text-xs text-muted hover:text-foreground">Evidence</button>
     </li>
   );
 }
 
-export function GraphInspector({
-  selection,
-  state,
-  onClose,
-  children,
-  onDelete,
-  canEdit = false,
-  connections = [],
-  connectionsTruncated = false,
-  onNavigate,
-}: {
+function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit = false, connections = [], connectionsTruncated = false, onNavigate }: {
   selection: Exclude<GraphSelection, null>;
   state: InspectorState;
   onClose: () => void;
-  /**
-   * Rendered under the details. US-27's thread goes here rather than inside
-   * this component: the comments do not depend on the details having loaded,
-   * and a failed details read must still leave the discussion reachable.
-   */
   children?: ReactNode;
   onDelete?: () => void;
   canEdit?: boolean;
@@ -133,105 +80,62 @@ export function GraphInspector({
   connectionsTruncated?: boolean;
   onNavigate?: Navigate;
 }) {
-  const kind = selection.kind === "node" ? "Node" : "Connection";
+  const [tab, setTab] = useState<Tab>("overview");
+  const id = useId();
   const details = state.kind === "node" || state.kind === "edge" ? state.details : null;
-
+  const isEdge = selection.kind === "edge";
+  const status = details?.attributes.state ?? details?.attributes.status;
+  const original = details?.origins.find((origin) => origin.key === details.key && !origin.relationship);
+  const heading = state.kind === "edge" && details?.attributes.relationship_type
+    ? readable(String(details.attributes.relationship_type))
+    : details?.title;
+  const tabs: { key: Tab; title: string }[] = [
+    { key: "overview", title: "Overview" },
+    ...(!isEdge ? [{ key: "connections" as const, title: `Connections (${connections.length})` }] : []),
+    ...(children ? [{ key: "discussion" as const, title: "Discussion" }] : []),
+  ];
   return (
-    <aside
-      aria-label={`${kind} details`}
-      className="min-w-0 p-1"
-      aria-live="polite"
-    >
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-muted">{selection.kind === "node" ? "Artifact" : "Relationship"}</p>
-          <h2 className="mt-1 break-words text-lg font-semibold leading-snug text-foreground">
-            {state.kind === "loading" ? "Loading details…" : details?.title ?? "Details unavailable"}
-          </h2>
+    <aside aria-label={`${isEdge ? "Connection" : "Node"} details`} className="min-w-0 p-1">
+      <header className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs capitalize text-muted">{details ? isEdge ? "Relationship" : readable(details.type) : isEdge ? "Connection" : "Artifact"}{typeof status === "string" ? ` · ${readable(status)}` : ""}{details?.attributes.origin === "agent" ? " · Auto-detected" : ""}</p>
+          <h2 className="mt-2 break-words text-base font-semibold leading-snug">{state.kind === "loading" ? "Loading details…" : heading ?? "Details unavailable"}</h2>
+          {original ? <a href={original.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-8 items-center text-xs text-muted hover:text-foreground">Open original <span aria-hidden="true" className="ml-1">↗</span></a> : null}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close details"
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-control border border-border/60 text-muted hover:bg-surface hover:text-foreground"
-        >
-          <span aria-hidden="true">×</span>
-        </button>
+        <button type="button" onClick={onClose} aria-label="Close details" className="grid size-9 shrink-0 place-items-center rounded-control text-muted hover:bg-surface hover:text-foreground"><span aria-hidden="true">×</span></button>
+      </header>
+
+      <div role="tablist" aria-label="Artifact information" className="mt-4 flex gap-4 border-b border-border/30">
+        {tabs.map(({ key, title }, index) => <button key={key} id={`${id}-${key}`} type="button" role="tab" aria-selected={tab === key} aria-controls={`${id}-${key}-panel`} tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)} onKeyDown={(event) => {
+          const next = event.key === "ArrowRight" ? (index + 1) % tabs.length : event.key === "ArrowLeft" ? (index - 1 + tabs.length) % tabs.length : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : null;
+          if (next === null) return;
+          event.preventDefault();
+          setTab(tabs[next].key);
+          document.getElementById(`${id}-${tabs[next].key}`)?.focus();
+        }} className={`min-h-10 border-b-2 text-xs transition-colors ${tab === key ? "border-foreground/70 text-foreground" : "border-transparent text-muted hover:text-foreground"}`}>{title}</button>)}
       </div>
 
-      {state.kind === "loading" ? (
-        <p role="status" className="mt-5 text-sm text-muted">Loading graph details…</p>
-      ) : null}
-      {state.kind === "error" ? (
-        <p role="alert" className="mt-5 text-sm text-danger">
-          {selection.kind === "edge" ? "Evidence details unavailable for this edge" : "Evidence details unavailable for this node"}
-        </p>
-      ) : null}
-      {details ? (
-        <>
-          <p className="mt-2 text-xs capitalize text-muted">{readable(details.type)}</p>
-          {state.kind === "node" ? (
-            <dl className="mt-4 space-y-2 text-sm">
-              {Object.entries(details.attributes).filter(([key, value]) => SUMMARY_FIELDS.has(key) && valuePresent(value)).map(([key, value]) => (
-                <div key={key} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3">
-                  <dt className="capitalize text-muted">{readable(key)}</dt>
-                  <dd className="break-words">{key.endsWith("_at") && typeof value === "string" && !Number.isNaN(Date.parse(value)) ? new Date(value).toLocaleString() : formatValue(value)}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : null}
-          {state.kind === "edge" ? (
-            <dl className="mt-4 space-y-2 text-sm">
-              <div><dt className="inline text-muted">From </dt><dd className="inline text-foreground"><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.source.key })} className="text-left underline-offset-4 enabled:hover:underline">{state.details.source.title}</button></dd></div>
-              <div><dt className="inline text-muted">To </dt><dd className="inline text-foreground"><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.target.key })} className="text-left underline-offset-4 enabled:hover:underline">{state.details.target.title}</button></dd></div>
-            </dl>
-          ) : null}
-          {state.kind === "edge" ? <AgentEdgeSummary attributes={state.details.attributes} /> : null}
-          <section className="mt-5">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">
-              {state.kind === "edge" ? "Evidence" : "Content"}
-            </h3>
-            <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
-              {details.content ? (details.content.length > 900 ? `${details.content.slice(0, 900)}…` : details.content) : (state.kind === "edge" ? "Evidence details unavailable for this edge" : details.type === "Document" ? "Read this document by opening its sections below." : "No text is available for this artifact. Explore its connections below.")}
-            </p>
-            {details.content && details.content.length > 900 ? (
-              <details className="mt-3">
-                <summary className="cursor-pointer text-sm text-accent">Read full {state.kind === "edge" ? "evidence" : "content"}</summary>
-                <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6">{details.content}</p>
-              </details>
-            ) : null}
-          </section>
-          <OriginLinks details={details} />
-          {state.kind === "node" ? (
-            <section aria-label="Connections" className="mt-6">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Connections · {connections.length}</h3>
-              <p className="mt-2 text-xs text-muted">{connectionsTruncated ? "Connections in the loaded graph. Clear filters to explore more." : "Connections in the current graph view."}</p>
-              {connections.length ? (
-                <>
-                <ul className="mt-3 space-y-1">
-                  {connections.slice(0, 6).map((connection, index) => <ConnectionRow key={index} connection={connection} onNavigate={onNavigate} />)}
-                </ul>
-                {connections.length > 6 ? (
-                  <details className="mt-3">
-                    <summary className="cursor-pointer text-sm text-accent">Show {connections.length - 6} more connections</summary>
-                    <ul className="mt-2 space-y-1">
-                      {connections.slice(6).map((connection, index) => <ConnectionRow key={index} connection={connection} onNavigate={onNavigate} />)}
-                    </ul>
-                  </details>
-                ) : null}
-                </>
-              ) : <p className="mt-3 text-sm text-muted">No connections in this view.</p>}
-            </section>
-          ) : null}
-          <Attributes attributes={details.attributes} />
-          {state.kind === "edge" && canEdit ? (
-            <button type="button" onClick={onDelete} className="mt-6 w-full rounded-lg border border-danger/40 px-3 py-2 text-sm font-medium text-danger hover:bg-danger/10">
-              Remove relationship
-            </button>
-          ) : null}
-        </>
-      ) : null}
-      {children}
+      <div role="tabpanel" id={`${id}-overview-panel`} aria-labelledby={`${id}-overview`} hidden={tab !== "overview"} className="pt-5">
+        {state.kind === "loading" ? <p role="status" className="text-sm text-muted">Loading graph details…</p> : null}
+        {state.kind === "error" ? <p role="alert" className="text-sm text-danger">{isEdge ? "Evidence details unavailable for this edge" : "Evidence details unavailable for this node"}</p> : null}
+        {details ? <>
+          {state.kind === "edge" ? <div className="mb-5 flex flex-col items-start gap-1 text-sm"><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.source.key })} className="min-h-8 text-left hover:underline">{state.details.source.title}</button><span className="text-xs text-muted">↓ {readable(String(details.attributes.relationship_type || details.type))}</span><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.target.key })} className="min-h-8 text-left hover:underline">{state.details.target.title}</button></div> : null}
+          <ArtifactContent content={details.content} isEdge={isEdge} isDocument={details.type === "Document"} />
+          <MoreDetails details={details} />
+          {isEdge && canEdit && onDelete ? <details className="mt-4"><summary className="min-h-8 cursor-pointer text-xs text-muted">Manage relationship</summary><button type="button" onClick={onDelete} className="mt-2 min-h-9 text-xs text-danger">Remove relationship</button></details> : null}
+        </> : null}
+      </div>
+      {!isEdge ? <div role="tabpanel" id={`${id}-connections-panel`} aria-labelledby={`${id}-connections`} hidden={tab !== "connections"} className="pt-3">
+        {connectionsTruncated ? <p className="py-2 text-xs text-muted">Showing connections in the loaded graph.</p> : null}
+        {connections.length ? <ul>{connections.map((connection, index) => <ConnectionRow key={index} connection={connection} onNavigate={onNavigate} />)}</ul> : <p className="py-3 text-sm text-muted">No connections in this view.</p>}
+      </div> : null}
+      {children ? <div role="tabpanel" id={`${id}-discussion-panel`} aria-labelledby={`${id}-discussion`} hidden={tab !== "discussion"}>{children}</div> : null}
     </aside>
   );
+}
+
+export function GraphInspector(props: ComponentProps<typeof InspectorPanel>) {
+  const { selection } = props;
+  const key = selection.kind === "node" ? selection.key : `${selection.edge.source}|${selection.edge.type}|${selection.edge.target}`;
+  return <InspectorPanel key={key} {...props} />;
 }

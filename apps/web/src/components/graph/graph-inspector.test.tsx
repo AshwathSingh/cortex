@@ -33,7 +33,7 @@ const edgeDetails: GraphEdgeDetails = {
 };
 
 describe("GraphInspector", () => {
-  it("shows node content, attributes, and source links opening in a new tab", () => {
+  it("prioritizes the description and original source while collapsing metadata", () => {
     render(
       <GraphInspector
         selection={{ kind: "node", key: nodeDetails.key }}
@@ -44,12 +44,13 @@ describe("GraphInspector", () => {
 
     expect(screen.getByRole("heading", { name: nodeDetails.title })).toBeInTheDocument();
     expect(screen.getByText(nodeDetails.content!)).toBeInTheDocument();
-    expect(screen.getByText("open")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: nodeDetails.title })).toHaveAttribute(
+    expect(screen.getByText("pull request · open")).toBeVisible();
+    expect(screen.getByText("acme/repo").closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByRole("link", { name: "Open original" })).toHaveAttribute(
       "href", "https://github.com/acme/repo/pull/3",
     );
-    expect(screen.getByRole("link", { name: nodeDetails.title })).toHaveAttribute("target", "_blank");
-    expect(screen.getByRole("link", { name: nodeDetails.title })).toHaveAttribute("rel", "noopener noreferrer");
+    expect(screen.getByRole("link", { name: "Open original" })).toHaveAttribute("target", "_blank");
+    expect(screen.getByRole("link", { name: "Open original" })).toHaveAttribute("rel", "noopener noreferrer");
   });
 
   it("shows edge evidence and both endpoints", () => {
@@ -95,6 +96,8 @@ it("navigates from an artifact to a connected artifact and its evidence", () => 
   const onNavigate = vi.fn();
   const edge = { source: nodeDetails.key, target: "Issue:9", type: "REFERENCES" };
   render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: nodeDetails }} onClose={vi.fn()} onNavigate={onNavigate} connections={[{ node: { key: "Issue:9", id: 9, type: "Issue", title: "Fix restart", url: null, state: "open", repo: null, number: 9 }, edge, outgoing: true }]} />);
+  expect(screen.queryByRole("button", { name: "Fix restart" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Connections (1)" }));
   fireEvent.click(screen.getByRole("button", { name: "Fix restart" }));
   expect(onNavigate).toHaveBeenLastCalledWith({ kind: "node", key: "Issue:9" });
   fireEvent.click(screen.getByRole("button", { name: /View relationship evidence for Fix restart/ }));
@@ -104,9 +107,31 @@ it("navigates from an artifact to a connected artifact and its evidence", () => 
 it("keeps full content and technical metadata behind disclosures", () => {
   const content = "Evidence ".repeat(200);
   render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: { ...nodeDetails, content, attributes: { ...nodeDetails.attributes, content_hash: "abc" } } }} onClose={vi.fn()} />);
-  const fullContent = screen.getByText(content.trim());
-  expect(fullContent.closest("details")).not.toHaveAttribute("open");
+  expect(screen.queryByText(content.trim())).not.toBeInTheDocument();
   expect(screen.getByText("abc").closest("details")).not.toHaveAttribute("open");
-  fireEvent.click(screen.getByText("Read full content"));
-  expect(fullContent.closest("details")).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Description" }).textContent!.length).toBeLessThan(360);
+  fireEvent.click(screen.getByRole("button", { name: "Read full content" }));
+  expect(screen.getByText(content.trim())).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Show less" }));
+  expect(screen.queryByText(content.trim())).not.toBeInTheDocument();
+});
+
+it("keeps discussion accessible when details fail and supports keyboard tabs", () => {
+  render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "error", message: "Unavailable" }} onClose={vi.fn()}><label>Reply<input /></label></GraphInspector>);
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("tab", { name: "Overview" }), { key: "End" });
+  expect(screen.getByRole("tab", { name: "Discussion" })).toHaveFocus();
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep my draft" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  expect(screen.getByRole("alert")).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: "Discussion" }));
+  expect(screen.getByRole("textbox")).toHaveValue("Keep my draft");
+});
+
+it("resets to overview when a different artifact is selected", () => {
+  const { rerender } = render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: nodeDetails }} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("tab", { name: "Connections (0)" }));
+  rerender(<GraphInspector selection={{ kind: "node", key: "Issue:9" }} state={{ kind: "loading" }} onClose={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("status")).toBeVisible();
 });
