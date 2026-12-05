@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
@@ -45,25 +45,18 @@ function UploadIcon() {
 export function DocumentUpload({
   workspaceId,
   onUploaded,
-  expectedFilename,
 }: {
   workspaceId: string;
-  expectedFilename?: string;
   /** Called after each successful upload so the source list refreshes. */
   onUploaded?: () => void;
 }) {
   const router = useRouter();
-  const headingId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragDepth, setDragDepth] = useState(0);
   const [uploading, setUploading] = useState<string | null>(null);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
 
   async function send(file: File) {
-    if (expectedFilename && file.name.trim().toLowerCase() !== expectedFilename.trim().toLowerCase()) {
-      setOutcomes([{ filename: file.name, failed: true, message: `Choose ${expectedFilename} to replace this source.` }]);
-      return;
-    }
     setUploading(file.name);
     const body = new FormData();
     body.append("file", file);
@@ -120,9 +113,9 @@ export function DocumentUpload({
   const busy = uploading !== null;
 
   return (
-    <section id={expectedFilename ? undefined : "documents"} tabIndex={-1} aria-labelledby={headingId} className="mt-12 scroll-mt-8">
+    <section id="documents" tabIndex={-1} aria-labelledby="upload-heading" className="mt-12 scroll-mt-8">
       <div className="border-b border-border/30 pb-4">
-        <h2 id={headingId} className="text-base font-semibold text-foreground">
+        <h2 id="upload-heading" className="text-base font-semibold text-foreground">
           Documents
         </h2>
         <p className="mt-1 text-sm text-muted">
@@ -152,7 +145,7 @@ export function DocumentUpload({
           ref={inputRef}
           type="file"
           accept={ACCEPT}
-          multiple={!expectedFilename}
+          multiple
           disabled={busy}
           onChange={(event) => void handle(event.target.files)}
           className="sr-only"

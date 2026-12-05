@@ -255,12 +255,3 @@ it("sends an unauthenticated visitor to log in", async () => {
 
   await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
 });
-
-it("requires the original filename when replacing a failed source", async () => {
-  const fetchFn = vi.fn();
-  vi.stubGlobal("fetch", fetchFn);
-  const { container } = render(<DocumentUpload workspaceId={WORKSPACE_ID} expectedFilename="restart.pdf" />);
-  await userEvent.upload(container.querySelector('input[type="file"]')!, new File(["pdf"], "other.pdf", { type: "application/pdf" }));
-  expect(await screen.findByText("Choose restart.pdf to replace this source.")).toBeInTheDocument();
-  expect(fetchFn).not.toHaveBeenCalled();
-});
