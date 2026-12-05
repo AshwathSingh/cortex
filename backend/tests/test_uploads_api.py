@@ -219,9 +219,8 @@ def test_re_uploading_under_a_different_case_is_the_same_document(api_db):
     upload(client, "PRD.md")
     upload(client, "prd.md")
 
-    # Two source rows -- the filename is the ref, verbatim -- but the graph ids
-    # are case-folded, so the nodes are one document. See test_document_graph.
-    assert {source.external_ref for source in sources(sessions)} == {"PRD.md", "prd.md"}
+    # The source inventory uses the same identity as the graph.
+    assert {source.external_ref for source in sources(sessions)} == {"PRD.md"}
 
 
 def test_two_different_files_are_two_sources(api_db):
@@ -306,6 +305,7 @@ def test_a_graph_outage_is_a_503_and_is_recorded(api_db):
     assert response.status_code == 503
     (source,) = sources(sessions)
     assert source.status is SyncStatus.FAILED
+    assert source.last_error_code == "GRAPH"
 
 
 def test_a_missing_file_field_is_a_422(api_db):
@@ -399,3 +399,31 @@ def test_section_limit_rejection_leaves_graph_untouched_and_records_failure(api_
         source = session.scalar(select(DataSource).where(DataSource.external_ref == 'over-limit.md'))
         assert source.status == SyncStatus.FAILED
         assert source.last_error
+
+
+def test_pdf_reupload_with_different_case_clears_the_original_failure(api_db):
+    client, _ = setup(api_db)
+    _, sessions = api_db
+    assert upload(client, "Spec.pdf", b"%PDF-1.4 broken").status_code == 422
+    response = upload(client, "SPEC.PDF", pdf_bytes(["Recovered specification."]))
+    assert response.status_code == 201
+    assert response.json()["replaced"] is True
+    (source,) = sources(sessions)
+    assert source.external_ref == "Spec.pdf"
+    assert source.status is SyncStatus.SUCCESS
+    assert source.last_error is None
+
+
+def test_successful_pdf_reupload_reconciles_legacy_case_variant_failures(api_db):
+    from app.services.data_sources import record_sync_failure
+    client, _ = setup(api_db)
+    _, sessions = api_db
+    with sessions() as session:
+        for name in ("Spec.pdf", "spec.pdf"):
+            record_sync_failure(session, workspace_id=uuid.UUID(TEST_WORKSPACE_ID),
+                                kind="upload", external_ref=name, error="Could not read PDF")
+        session.commit()
+    assert upload(client, "SPEC.PDF", pdf_bytes(["Readable text."])).status_code == 201
+    (source,) = sources(sessions)
+    assert source.status is SyncStatus.SUCCESS
+    assert source.last_error is None

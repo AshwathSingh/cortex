@@ -180,3 +180,27 @@ def test_a_rejected_upload_leaves_the_graph_untouched(client, graph):
     assert upload(client, "broken.pdf", b"%PDF-1.4 not really").status_code == 422
 
     assert nodes_of(client) == []
+
+
+def test_pdf_survives_application_lifespan_restart(client, graph, monkeypatch):
+    """Sources and graph details must not depend on the upload request's memory."""
+    from fastapi.testclient import TestClient
+    from app.jira import scheduler
+    from tests.test_document_extract import pdf_bytes
+
+    monkeypatch.setattr(scheduler, "start_scheduler", lambda: None)
+    monkeypatch.setattr(scheduler, "stop_scheduler", lambda: None)
+    assert upload(client, "restart.pdf", pdf_bytes(["Persisted evidence."])).status_code == 201
+    cookies = client.cookies
+    for _ in range(2):
+        with TestClient(app, cookies=cookies) as restarted:
+            response = restarted.get(f"/api/workspaces/{TEST_WORKSPACE_ID}/sources")
+            assert response.status_code == 200
+            source = next(row for row in response.json() if row["repo"] == "restart.pdf")
+            assert source["status"] == "SUCCESS"
+            assert source["last_error"] is None
+            assert source["sections"] > 0
+            document = next(node for node in nodes_of(restarted, node_type="Document") if node["title"] == "restart.pdf")
+            node_id = document["key"].split(":", 1)[1]
+            details = restarted.get(f"/api/workspaces/{TEST_WORKSPACE_ID}/graph/nodes/Document/{node_id}")
+            assert details.status_code == 200
