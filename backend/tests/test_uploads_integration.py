@@ -186,11 +186,14 @@ def test_pdf_survives_application_lifespan_restart(client, graph, monkeypatch):
     """Sources and graph details must not depend on the upload request's memory."""
     from fastapi.testclient import TestClient
     from app.jira import scheduler
+    from app.db import neo4j_driver
     from tests.test_document_extract import pdf_bytes
 
     monkeypatch.setattr(scheduler, "start_scheduler", lambda: None)
     monkeypatch.setattr(scheduler, "stop_scheduler", lambda: None)
     assert upload(client, "restart.pdf", pdf_bytes(["Persisted evidence."])).status_code == 201
+    # Keep the fixture driver alive for cleanup; each app lifespan owns its own.
+    monkeypatch.setattr(neo4j_driver, "_driver", None)
     cookies = client.cookies
     for _ in range(2):
         with TestClient(app, cookies=cookies) as restarted:

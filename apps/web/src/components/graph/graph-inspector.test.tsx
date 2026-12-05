@@ -90,3 +90,23 @@ describe("GraphInspector", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Evidence details unavailable for this node");
   });
 });
+
+it("navigates from an artifact to a connected artifact and its evidence", () => {
+  const onNavigate = vi.fn();
+  const edge = { source: nodeDetails.key, target: "Issue:9", type: "REFERENCES" };
+  render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: nodeDetails }} onClose={vi.fn()} onNavigate={onNavigate} connections={[{ node: { key: "Issue:9", id: 9, type: "Issue", title: "Fix restart", url: null, state: "open", repo: null, number: 9 }, edge, outgoing: true }]} />);
+  fireEvent.click(screen.getByRole("button", { name: "Fix restart" }));
+  expect(onNavigate).toHaveBeenLastCalledWith({ kind: "node", key: "Issue:9" });
+  fireEvent.click(screen.getByRole("button", { name: /View relationship evidence for Fix restart/ }));
+  expect(onNavigate).toHaveBeenLastCalledWith({ kind: "edge", edge });
+});
+
+it("keeps full content and technical metadata behind disclosures", () => {
+  const content = "Evidence ".repeat(200);
+  render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: { ...nodeDetails, content, attributes: { ...nodeDetails.attributes, content_hash: "abc" } } }} onClose={vi.fn()} />);
+  const fullContent = screen.getByText(content.trim());
+  expect(fullContent.closest("details")).not.toHaveAttribute("open");
+  expect(screen.getByText("abc").closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(screen.getByText("Read full content"));
+  expect(fullContent.closest("details")).toHaveAttribute("open");
+});
