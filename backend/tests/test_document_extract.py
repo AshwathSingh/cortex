@@ -260,3 +260,29 @@ def test_supported_types(filename, supported):
 def test_suffix_is_case_folded():
     assert suffix_of("PRD.PDF") == ".pdf"
     assert suffix_of("noextension") == ""
+
+
+def test_fragmented_pdf_text_remains_readable_and_jev_explanation_is_citable():
+    from app.uploads.sections import split_into_sections
+    words = "The Connection Agent sends candidate pairs to Jev for filtering and verification before proposing relationships.".split()
+    # Real PDF text operators place every word on a new baseline.
+    encoded = ") Tj 0 -14 Td (".join(words)
+    extracted = extract_document("fragmented.pdf", pdf_bytes([encoded]))
+    assert "Jev for filtering and verification" in extracted.text
+    sections = split_into_sections(extracted.text)
+    assert len(sections) == 1
+    assert sections[0].body == " ".join(words)
+
+
+def test_pdf_ligatures_are_repaired_without_normalizing_identifiers():
+    from app.uploads.extract import _repair_pdf_text
+    assert _repair_pdf_text("Jev ﬁltering and veriﬁcation use model_v₂ and ﬂows.") == (
+        "Jev filtering and verification use model_v₂ and flows.")
+    original = "identifier_ﬁ and model_v₂"
+    assert extract_document("code.txt", original.encode()).text == original
+
+
+def test_normal_pdf_paragraphs_and_page_breaks_remain_separate():
+    text = "A complete paragraph about the first decision.\n\nA complete paragraph about a second decision."
+    extracted = extract_document("normal.pdf", pdf_bytes([text, "Third page content."]))
+    assert "\n\nThird page content." in extracted.text

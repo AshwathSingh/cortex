@@ -1,17 +1,13 @@
-"""T-23.2: the ``ArtifactIngested`` trigger.
+"""Editor-requested detection only. Ingestion never schedules paid analysis.
 
-``emit_artifact_ingested`` is called after an ingestion has committed. It only
-queues work on a small background pool and returns, so ingestion never waits for
-(or fails because of) the agent. One run per workspace at a time; a request that
-arrives mid-run is coalesced into one follow-up run.
-
-shortcut: in-process pool and locks, so a multi-worker deployment can run two
-sweeps of one workspace at once (edges still dedupe by key); swap for a real
-queue when the app scales out.
+One job per workspace in this application process, with no autonomous reruns.
+A distributed job lease is needed before running multiple API worker processes.
 """
 
 import logging
 import threading
+import uuid
+from dataclasses import asdict
 from concurrent.futures import ThreadPoolExecutor
 
 from app.config import settings
@@ -21,8 +17,7 @@ logger = logging.getLogger(__name__)
 
 _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="connection-agent")
 _guard = threading.Lock()
-_running: set[str] = set()
-_rerun: set[str] = set()
+_states: dict[str, dict] = {}
 _agent_factory = None  # set by ``configure``; None means the agent is disabled
 
 
@@ -56,50 +51,46 @@ def default_factory(driver):
     )
 
 
-def emit_artifact_ingested(workspace_id) -> None:
-    """Queue analysis for a workspace. Never raises."""
-    if _agent_factory is None:
-        return
-    ws = str(workspace_id)
-    try:
-        _pool.submit(_run, ws)
-    except Exception:
-        logger.exception("could not queue connection analysis workspace=%s", ws)
-
-
-def _run(ws: str) -> None:
+def detection_state(workspace_id) -> dict:
     with _guard:
-        if ws in _running:
-            _rerun.add(ws)
-            return
-        _running.add(ws)
-    try:
-        while True:
-            agent = _agent_factory(get_driver())
-            try:
-                summary = agent.run(ws)
-                logger.info("connection analysis done workspace=%s %s", ws, summary)
-            finally:
-                close = getattr(agent.jev, "close", None)
-                if close:
-                    close()
-            with _guard:
-                if ws not in _rerun:
-                    _running.discard(ws)
-                    return
-                _rerun.discard(ws)
-    except Exception as error:
-        from app.services.source_removal import SourceChanged
+        value = _states.get(str(workspace_id), {"status": "idle", "run_id": None, "result": None})
+        return {**value, "result": dict(value["result"]) if value.get("result") else None}
 
-        if isinstance(error, SourceChanged):
-            logger.info(
-                "connection analysis cancelled after source change workspace=%s", ws
-            )
-        else:
-            logger.exception("connection analysis crashed workspace=%s", ws)
+
+def request_analysis(workspace_id, *, max_pairs: int) -> str | None:
+    """Claim before submitting, so double clicks never queue a follow-up job."""
+    ws = str(workspace_id)
+    with _guard:
+        if _agent_factory is None:
+            raise RuntimeError("Connection agent is not configured")
+        if _states.get(ws, {}).get("status") in {"queued", "running"}:
+            return None
+        run_id = str(uuid.uuid4())
+        _states[ws] = {"status": "queued", "run_id": run_id, "result": None}
+    try:
+        _pool.submit(_run, ws, max_pairs)
+    except Exception:
         with _guard:
-            _running.discard(ws)
-            rerun = ws in _rerun
-            _rerun.discard(ws)
-        if rerun:
-            emit_artifact_ingested(ws)
+            _states[ws]["status"] = "failed"
+        raise
+    return run_id
+
+
+def _run(ws: str, max_pairs: int) -> None:
+    with _guard:
+        _states[ws]["status"] = "running"
+    try:
+        agent = _agent_factory(get_driver())
+        try:
+            summary = agent.run(ws, max_pairs=max_pairs)
+        finally:
+            close = getattr(agent.jev, "close", None)
+            if close:
+                close()
+        with _guard:
+            _states[ws].update(status="limited" if summary.limited else "failed" if summary.failed else "complete",
+                               result=asdict(summary))
+    except Exception:
+        logger.exception("connection analysis stopped workspace=%s", ws)
+        with _guard:
+            _states[ws]["status"] = "failed"

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { CreateRelationshipDialog } from "@/components/graph/create-relationship-dialog";
 import { GraphCanvas } from "@/components/graph/graph-canvas";
@@ -10,11 +10,13 @@ import { GraphComments } from "@/components/graph/graph-comments";
 import { GraphEdgeLegend } from "@/components/graph/graph-edge-legend";
 import { GraphInspector, type InspectorState } from "@/components/graph/graph-inspector";
 import { SuggestedConnections } from "@/components/graph/suggested-connections";
+import { SuggestRelationships } from "@/components/graph/suggest-relationships";
 import { buttonClassName } from "@/components/ui/button";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { useOptionalWorkspace } from "@/components/workspaces/workspace-context";
 import { ApiError, apiRequest } from "@/lib/api";
 import type {
+  ConnectionSuggestion,
   GraphEdgeDetails,
   GraphNode,
   GraphNodeDetails,
@@ -22,6 +24,7 @@ import type {
   GraphSelection,
   WorkspaceGraph,
 } from "@/lib/api-types";
+import { routes } from "@/lib/routes";
 import { activityKey, targetFor } from "@/lib/graph-comment-target";
 import { useCommentActivity } from "@/lib/use-comment-activity";
 import { useConnectionActivity } from "@/lib/use-connection-activity";
@@ -102,8 +105,10 @@ export function GraphView({
   workspaceId,
   reloadToken = 0,
   canEdit = false,
+  focusNodeKey,
 }: {
   workspaceId: string;
+  focusNodeKey?: string;
   /** Change it to refetch the graph; the header bumps it after an ingestion. */
   reloadToken?: number;
   canEdit?: boolean;
@@ -111,7 +116,7 @@ export function GraphView({
   const router = useRouter();
   const workspaceContext = useOptionalWorkspace();
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [selection, setSelection] = useState<GraphSelection>(null);
+  const [selection, setSelection] = useState<GraphSelection>(focusNodeKey ? { kind: "node", key: focusNodeKey } : null);
   const [inspectorState, setInspectorState] = useState<InspectorState>({ kind: "loading" });
   // T-27.4: which nodes and edges carry comments, for the canvas badges.
   const { activity, refresh: refreshActivity } = useCommentActivity(workspaceId);
@@ -119,6 +124,9 @@ export function GraphView({
   const { summary: connectionSummary, tick: connectionTick, refresh: refreshConnections } =
     useConnectionActivity(workspaceId, reloadToken);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const [previewSuggestion, setPreviewSuggestion] = useState<ConnectionSuggestion | null>(null);
+  const [showAgentLinks, setShowAgentLinks] = useState(false);
+  const suggestionTrigger = useRef<HTMLButtonElement>(null);
   const [selectedTypes, setSelectedTypes] = useState<GraphNodeType[]>(ALL_NODE_TYPES);
   const [searchInput, setSearchInput] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -246,9 +254,26 @@ export function GraphView({
       : [],
     [graph, visibleKeys],
   );
+  const reviewOpen = showSuggestions && !selection;
+  const activePreview = reviewOpen ? previewSuggestion : null;
+  const hideAgentEdges = reviewOpen || !showAgentLinks;
+  const shownConnectionCount = visibleEdges.filter((edge) => !hideAgentEdges || (edge.origin !== "agent" && edge.type !== "AGENT_RELATIONSHIP")).length;
+  const previewNodes = useMemo(() => {
+    if (!activePreview) return visibleNodes;
+    const added: GraphNode[] = [];
+    for (const endpoint of [activePreview.source, activePreview.target]) {
+      if (visibleKeys.has(endpoint.key) || added.some((node) => node.key === endpoint.key)) continue;
+      if (!ALL_NODE_TYPES.includes(endpoint.type as GraphNodeType)) continue;
+      added.push({ key: endpoint.key, id: endpoint.key.slice(endpoint.key.indexOf(":") + 1), type: endpoint.type as GraphNodeType,
+        title: endpoint.title, url: endpoint.url, state: null, repo: null, number: null });
+    }
+    return added.length ? [...visibleNodes, ...added] : visibleNodes;
+  }, [activePreview, visibleNodes, visibleKeys]);
+  const connectionPreview = useMemo(() => activePreview ? ({ source: activePreview.source.key, target: activePreview.target.key, relationshipType: activePreview.relationship_type }) : null, [activePreview]);
   const highlightedNodeKeys = useMemo(
-    () => graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key) : NO_HIGHLIGHTS,
-    [graphMatchesRequest, searchTerm, visibleNodes],
+    () => selection?.kind === "node" && selection.key === focusNodeKey ? [selection.key]
+      : graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key) : NO_HIGHLIGHTS,
+    [graphMatchesRequest, searchTerm, visibleNodes, selection, focusNodeKey],
   );
 
   function selectTypes(nextTypes: GraphNodeType[]) {
@@ -511,17 +536,22 @@ export function GraphView({
 
             <div className="ml-auto flex items-center gap-4">
               <GraphEdgeLegend
-                showAgent={visibleEdges.some((edge) => edge.origin === "agent")}
+                showAgent={!hideAgentEdges && visibleEdges.some((edge) => edge.origin === "agent")}
                 showManual={visibleEdges.some((edge) => edge.origin === "manual")}
               />
-              {connectionSummary?.enabled ? (
+              {visibleEdges.some((edge) => edge.origin === "agent" || edge.type === "AGENT_RELATIONSHIP") ? <button type="button" aria-pressed={showAgentLinks} disabled={reviewOpen}
+                onClick={() => setShowAgentLinks((value) => !value)} className="min-h-9 rounded-md px-2 text-xs text-muted hover:text-foreground disabled:opacity-40">{showAgentLinks ? "Hide detected links" : "Show detected links"}</button> : null}
+              {connectionSummary && canEdit ? <SuggestRelationships key={workspaceId} workspaceId={workspaceId} summary={connectionSummary} onChanged={refreshConnections} /> : null}
+              {connectionSummary && connectionSummary.pending_review > 0 ? (
                 <button
                   type="button"
-                  aria-pressed={showSuggestions}
+                  ref={suggestionTrigger}
+                  aria-expanded={showSuggestions && !selection}
+                  aria-controls={showSuggestions && !selection ? "suggested-connections-panel" : undefined}
                   onClick={() => { setShowSuggestions((open) => !open); setSelection(null); }}
                   className="h-9 whitespace-nowrap rounded-lg border border-border/60 px-3 text-xs font-medium text-accent-bright hover:bg-accent/10"
                 >
-                  Suggested connections
+                  Review suggestions
                   {connectionSummary.pending_review > 0 ? (
                     <span className="ml-2 rounded-full bg-accent/20 px-1.5 py-0.5 text-[0.65rem]">
                       {connectionSummary.pending_review}
@@ -549,8 +579,8 @@ export function GraphView({
               >
                 {isUpdatingGraph
                   ? "Updating…"
-                  : `${resultSummary} · ${visibleEdges.length} ${
-                      visibleEdges.length === 1 ? "connection" : "connections"
+                  : `${resultSummary} · ${shownConnectionCount} ${
+                      shownConnectionCount === 1 ? "connection" : "connections"
                     }`}
               </p>
             </div>
@@ -676,11 +706,14 @@ export function GraphView({
                 </div>
               ) : null}
               <GraphCanvas
-                nodes={visibleNodes}
+                nodes={previewNodes}
                 edges={visibleEdges}
+                hideAgentEdges={hideAgentEdges}
+                connectionPreview={connectionPreview}
                 highlightedNodeKeys={linkSource ? [linkSource] : highlightedNodeKeys}
                 commentActivity={activity}
                 onSelectionChange={(nextSelection) => {
+                  if (reviewOpen) return;
                   if (linkMode) {
                     if (nextSelection?.kind === "node") {
                       if (!linkSource) setLinkSource(nextSelection.key);
@@ -698,10 +731,9 @@ export function GraphView({
           ) : null}
 
           <span id="graph-interaction-help" className="sr-only">
-            Drag to pan, use the mouse wheel or graph controls to zoom, and select a
-            node or connection to inspect its details and its comments. A filled dot
-            marks comments you have not read. Click empty graph space to close
-            the inspector.
+            {reviewOpen
+              ? "Drag to pan or use the graph controls to zoom. Focus pair frames the selected suggestion. Close review to inspect other artifacts."
+              : "Drag to pan, use the mouse wheel or graph controls to zoom, and select a node or connection to inspect its details and its comments. A filled dot marks comments you have not read. Click empty graph space to close the inspector."}
           </span>
 
           {graph?.truncated ? (
@@ -714,14 +746,15 @@ export function GraphView({
           ) : null}
         </div>
         {showSuggestions && !selection ? (
-          <div className="w-[22rem] max-w-[40vw] shrink-0 overflow-y-auto border-l border-[var(--cortex-graph-divider)] p-4">
-            <SuggestedConnections
-              workspaceId={workspaceId}
-              canEdit={canEdit}
-              version={connectionTick}
-              onChanged={refreshConnections}
-              onClose={() => setShowSuggestions(false)}
-            />
+          <div className="absolute inset-x-0 bottom-0 z-20 h-[52%] min-h-64 border-t border-border/30 bg-background md:static md:h-auto md:min-h-0 md:w-[26rem] md:max-w-[44vw] md:shrink-0 md:border-l md:border-t-0">
+          <SuggestedConnections
+            onPreviewChange={setPreviewSuggestion}
+            workspaceId={workspaceId}
+            canEdit={canEdit}
+            version={connectionTick}
+            onChanged={refreshConnections}
+            onClose={() => { setShowSuggestions(false); refreshConnections(); suggestionTrigger.current?.focus(); }}
+          />
           </div>
         ) : null}
         {selection ? (
@@ -729,7 +762,10 @@ export function GraphView({
             <GraphInspector
               selection={selection}
               state={inspectorState}
-              onClose={() => setSelection(null)}
+              onClose={() => {
+                setSelection(null);
+                if (focusNodeKey) router.replace(routes.workspace.graph(workspaceId), { scroll: false });
+              }}
               onDelete={() => void removeSelectedEdge()}
               canEdit={canEdit}
             >

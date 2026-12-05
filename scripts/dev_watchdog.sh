@@ -148,8 +148,8 @@ start_backend() {
   log "Starting backend on port $backend_port."
   (
     cd "$repo_root/backend" || exit 1
-    exec "$backend_python" -m uvicorn app.main:app --reload \
-      "${env_args[@]}" --host "$bind_host" --port "$backend_port"
+    exec "$backend_python" -m scripts.run_local "${env_args[@]}" -- \
+      --reload --host "$bind_host" --port "$backend_port"
   ) >>"$log_dir/backend.log" 2>&1 &
   backend_pid=$!
   backend_started_at=$SECONDS

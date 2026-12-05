@@ -236,3 +236,124 @@ IPs, not the proxy's (127.0.0.1 is trusted by default).
 pip install pip-audit   # in a separate venv, so it is not a project dependency
 pip freeze > /tmp/installed.txt && pip-audit -r /tmp/installed.txt --no-deps --disable-pip
 ```
+
+
+### Local Ollama assistant
+
+Run `ollama list` to choose an installed model. Set these in the private `.env`
+used to start the backend, then restart it:
+
+```dotenv
+ASSISTANT_PROVIDER=ollama
+OLLAMA_BASE_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen3.5:4b-mlx
+ASSISTANT_TIMEOUT_SECONDS=90
+```
+
+Ollama must be running and the model must already be installed. The provider
+retrieves workspace-scoped Neo4j evidence, validates source quotations, and drafts
+cited conversational explanations. A separate model grounding check can reject
+unsupported prose, which falls back to the validated quotations. This is a model
+check, not a correctness guarantee. Missing source text receives a clarification;
+relationship metadata is never treated as a source quotation. Model/graph failures
+produce retryable errors. The placeholder
+remains the default unless `ASSISTANT_PROVIDER=ollama` is set.
+
+Retrieval follows at most two hops over active artifact relationships, with four
+keyword seeds and eight sources total. Each hop is workspace-scoped; author/channel
+hubs and section-to-document-to-sibling fanout are excluded. Citation `path` values
+preserve actual edge direction and distinguish inferred, manual, and structural links.
+Full artifact IDs stay in server-owned citations; prompts use compact path context.
+
+`CORTEX_TEST_OLLAMA=1` enables live model tests in
+`tests/test_assistant_pipeline.py` and `tests/test_assistant_graph_benefits.py`.
+The latter compares traversal against `expand_graph=False` keyword retrieval and
+checks that a two-hop source supplies an otherwise unavailable answer. They use reserved test graph workspaces.
+The chat's **Stop waiting** control cancels the browser request; it does not
+promise immediate cancellation of server-side inference.
+
+
+### Compare graph retrieval with keyword search
+
+From `backend/`, run a human-labelled corpus against the current graph:
+
+```sh
+python -m scripts.evaluate_assistant corpus.json --env-file /path/to/.env --output report.json
+```
+
+The command is read-only and does not call a model by default. Add `--ollama` to
+compare cited answers using the configured local model. Reports contain questions,
+node IDs, and (with inference enabled) answers; keep workspace reports private.
+Example corpus (replace the workspace UUID and node IDs):
+
+```json
+{"cases": [{
+  "id": "linked-decision",
+  "workspace_id": "00000000-0000-4000-8000-000000000001",
+  "question": "Why did delivery handling change?",
+  "relevant_node_keys": ["Issue:1", "PullRequest:2", "DocumentSection:upload/example/0"],
+  "distractor_node_keys": ["Issue:3"],
+  "expected_paths": {"DocumentSection:upload/example/0": [
+    ["PullRequest:2", "Issue:1", "IMPLEMENTS"],
+    ["PullRequest:2", "DocumentSection:upload/example/0", "DECIDED_IN"]
+  ]},
+  "expected_answer_terms": ["retry", "outage"]
+}]}
+```
+
+Use complete human relevance labels before interpreting precision. Reports include
+recall, precision, annotated distractors, exact expected paths, path continuity,
+unknown-question empty results, and latency. Optional answer metrics measure cited
+sources and expected terms, not factual correctness. Workspace readiness counts
+active traversable links separately from author/channel hubs: zero usable links
+means traversal cannot add connected evidence. Single-run timings are diagnostic;
+repeat runs on a fixed snapshot for meaningful performance comparisons.
+
+The five-case controlled corpus covers a linked decision, implementation, chat
+thread, unrelated document, and unknown topic. To save its report while testing:
+
+```sh
+CORTEX_EVALUATION_REPORT=/tmp/controlled-report.json pytest -q tests/test_assistant_graph_benefits.py
+```
+
+Extend with paraphrases, misleading keywords, high-degree nodes, reversed paths,
+rejected/stale links, cross-workspace records, and questions requiring abstention.
+Keep a held-out set and review generated claims against passages independently.
+
+### Document text coverage
+
+PDF extraction repairs common word-per-line fragmentation and Latin ligatures.
+Plain heading detection requires an isolated heading with substantive following
+text. The 500-section ceiling now rejects an oversized document with HTTP 422
+before graph writes instead of silently discarding its tail. Existing uploads
+must be reuploaded from the original file to benefit; raw upload bytes are not
+retained. Scanned PDFs still require OCR outside this pipeline.
+
+
+### Local startup with Infisical
+
+Use an authenticated personal Infisical login and wrap the local launcher:
+
+```sh
+# From backend/, with the backend virtual environment activated:
+infisical run --projectId=YOUR_PROJECT_ID --env=dev --path=/ -- \
+  python -m scripts.run_local --env-file /path/to/local/.env -- \
+  --reload --host 127.0.0.1 --port 8000
+```
+
+The root `npm run dev:watch` uses the same launcher. It can also be wrapped in
+`infisical run`; set `CORTEX_ENV_FILE` and, for a worktree reusing a virtualenv,
+`CORTEX_BACKEND_PYTHON` as appropriate. Stop an existing backend first: the
+watchdog deliberately leaves an already-running healthy service untouched.
+
+The explicit local file wins for `DATABASE_URL`, `NEO4J_URI`, `NEO4J_USER`,
+`NEO4J_PASSWORD`, `TOKEN_ENCRYPTION_KEY`, `TOKEN_ENCRYPTION_PREVIOUS_KEYS`,
+`SECURE_COOKIES`, and `SESSION_TTL_DAYS`. Injected external-service credentials
+(including a personal `JEV_API_KEY` override) take precedence over local fallback
+values. This avoids using remote database settings or a different encryption key
+against local stored records. Values are not printed or exported to another file.
+Use the normal deployment entry point for deployed environments.
+
+The connection summary's `enabled` flag confirms key configuration, not remote
+credential validity. Startup does not initiate a connection sweep; ingestion and
+the retry endpoint can invoke paid Jev inference.

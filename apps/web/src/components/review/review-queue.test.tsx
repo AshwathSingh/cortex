@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -106,9 +106,9 @@ describe("ReviewQueue", () => {
     mockFlags(payload([flag()]));
     render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
 
-    expect(await screen.findByText(flag().summary)).toBeInTheDocument();
-    expect(screen.getByText("Out of date")).toBeInTheDocument();
-    expect(screen.getByText("Medium priority")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: flag().summary })).toBeInTheDocument();
+    expect(within(screen.getByRole("article")).getByText("Out of date")).toBeInTheDocument();
+    expect(within(screen.getByRole("article")).getByText("Medium priority")).toBeInTheDocument();
     expect(screen.getByText(/1 signal needs review/)).toBeInTheDocument();
   });
 
@@ -116,7 +116,7 @@ describe("ReviewQueue", () => {
     mockFlags(payload([flag()]));
     render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
 
-    await screen.findByText(flag().summary);
+    await screen.findByRole("heading", { name: flag().summary });
 
     expect(screen.getByText("Why this was flagged")).toBeInTheDocument();
     expect(screen.getByText("Last activity:")).toBeInTheDocument();
@@ -168,10 +168,10 @@ describe("ReviewQueue", () => {
     );
     render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
 
-    await screen.findByText("Contradicted");
+    await screen.findByRole("heading", { name: flag().summary });
     expect(screen.getByText("Fix login")).toBeInTheDocument();
     expect(screen.getByText("fix login")).toBeInTheDocument();
-    expect(screen.getByText("High priority")).toBeInTheDocument();
+    expect(within(screen.getByRole("article")).getByText("High priority")).toBeInTheDocument();
   });
 
   it("keeps the server's order instead of sorting again", async () => {
@@ -183,9 +183,8 @@ describe("ReviewQueue", () => {
     );
     render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
 
-    await screen.findByText("Worst.");
-    // The flags themselves, not the target chips nested inside each one.
-    const items = screen.getAllByRole("article");
+    await screen.findByRole("button", { name: "Worst." });
+    const items = within(screen.getByRole("list", { name: "Review findings" })).getAllByRole("button");
     expect(items[0]).toHaveTextContent("Worst.");
     expect(items[1]).toHaveTextContent("Least bad.");
   });
@@ -254,4 +253,105 @@ describe("ReviewQueue", () => {
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
   });
+});
+
+
+describe("review investigation workflow", () => {
+  it("selects findings with keyboard and keeps their evidence paired", async () => {
+    const first = flag({ id: "a", summary: "First finding", evidence: [{ label: "Reason", detail: "First evidence" }] });
+    const second = flag({ id: "b", summary: "Second finding", evidence: [{ label: "Reason", detail: "Second evidence" }] });
+    mockFlags(payload([first, second]));
+    const user = userEvent.setup();
+    render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
+    const row = await screen.findByRole("button", { name: "First finding" });
+    expect(within(screen.getByRole("article")).getByText("First evidence")).toBeInTheDocument();
+    row.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("button", { name: "Second finding" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Second finding" })).toHaveAttribute("aria-current", "true");
+    expect(within(screen.getByRole("article")).getByText("Second evidence")).toBeInTheDocument();
+    expect(screen.queryByText("First evidence")).not.toBeInTheDocument();
+    await user.keyboard("k");
+    expect(row).toHaveFocus();
+    expect(within(screen.getByRole("article")).getByText("First evidence")).toBeInTheDocument();
+  });
+
+  it("combines search, type, and priority filters without a false all-clear", async () => {
+    mockFlags(payload([
+      flag({ id: "a", summary: "Login issue", rule: "STALE", severity: "MEDIUM" }),
+      flag({ id: "b", summary: "Architecture mismatch", rule: "CONTRADICTED", severity: "HIGH" }),
+    ]));
+    const user = userEvent.setup();
+    render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
+    await screen.findByRole("button", { name: "Login issue" });
+    await user.type(screen.getByRole("searchbox", { name: "Search findings" }), "ARCHITECTURE");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Finding type" }), "CONTRADICTED");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "HIGH");
+    expect(screen.getByRole("heading", { name: "Architecture mismatch" })).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 2 findings")).toBeInTheDocument();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "LOW");
+    expect(screen.getByText("No findings match these filters.")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs review")).not.toBeInTheDocument();
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(within(screen.getByRole("list", { name: "Review findings" })).getAllByRole("button")).toHaveLength(2);
+  });
+
+  it("does not describe a partial empty check as a clear workspace", async () => {
+    mockFlags(payload([], { truncated: true }));
+    render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
+    expect(await screen.findByText("Check incomplete")).toBeInTheDocument();
+    expect(screen.getByText("No findings in the checked portion")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing needs review")).not.toBeInTheDocument();
+  });
+
+  it("keeps selection during a refresh and falls back when that finding disappears", async () => {
+    const first = flag({ id: "a", summary: "First finding" });
+    const second = flag({ id: "b", summary: "Second finding" });
+    let complete: ((response: Response) => void) | undefined;
+    const fetchFn = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(payload([first, second])))
+      .mockImplementationOnce(() => new Promise<Response>((resolve) => { complete = resolve; }))
+      .mockResolvedValueOnce(jsonResponse(payload([first])));
+    vi.stubGlobal("fetch", fetchFn);
+    const user = userEvent.setup();
+    render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
+    await user.click(await screen.findByRole("button", { name: "Second finding" }));
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(screen.getByRole("button", { name: "Checking…" })).toBeDisabled();
+    expect(screen.getByRole("heading", { name: "Second finding" })).toBeInTheDocument();
+    await act(async () => complete?.(jsonResponse(payload([first, second]))));
+    expect(screen.getByRole("heading", { name: "Second finding" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByRole("heading", { name: "First finding" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Second finding" })).not.toBeInTheDocument();
+  });
+
+  it("resets the queue's filters and selection when switching workspace", async () => {
+    mockFlags(payload([flag({ summary: "Workspace finding" })]));
+    const { rerender } = render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
+    await screen.findByRole("button", { name: "Workspace finding" });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search findings" }), { target: { value: "unmatched" } });
+    expect(screen.getByText("No findings match these filters.")).toBeInTheDocument();
+    rerender(<ReviewQueue workspaceId="another-workspace" />);
+    expect(await screen.findByRole("button", { name: "Workspace finding" })).toBeInTheDocument();
+    expect(screen.getByRole("searchbox", { name: "Search findings" })).toHaveValue("");
+  });
+});
+
+
+it("moves through detail views and returns focus to the selected row", async () => {
+  mockFlags(payload([
+    flag({ id: "a", summary: "First finding" }),
+    flag({ id: "b", summary: "Second finding" }),
+  ]));
+  const user = userEvent.setup();
+  render(<ReviewQueue workspaceId={WORKSPACE_ID} />);
+  await user.click(await screen.findByRole("button", { name: "First finding" }));
+  expect(screen.getByRole("button", { name: "Previous finding" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Next finding" }));
+  expect(screen.getByRole("heading", { name: "Second finding" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Next finding" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: /Back to findings/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Second finding" })).toHaveFocus());
 });

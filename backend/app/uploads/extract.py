@@ -134,7 +134,7 @@ def _read_pdf(filename: str, data: bytes) -> str:
                 raise UnreadableDocument(
                     f"{filename} is password-protected."
                 ) from error
-        pages = [page.extract_text() or "" for page in reader.pages]
+        pages = [_repair_pdf_text(page.extract_text() or "") for page in reader.pages]
     except UnreadableDocument:
         raise
     except (PyPdfError, ValueError, OSError, KeyError) as error:
@@ -144,6 +144,21 @@ def _read_pdf(filename: str, data: bytes) -> str:
     # Blank line between pages: it is a real boundary, and the sectioner treats
     # it as one.
     return "\n\n".join(page.strip() for page in pages if page.strip())
+
+
+def _repair_pdf_text(text: str) -> str:
+    """Repair common text-layer artifacts without changing non-PDF inputs.
+
+    Some exports place almost every word on its own line. Their blank lines
+    cannot reliably identify paragraphs or headings, so retain reading order
+    and join those fragments into prose. Page boundaries remain outside here.
+    """
+    ligatures = dict(zip("ﬀﬁﬂﬃﬄﬅﬆ", ("ff", "fi", "fl", "ffi", "ffl", "st", "st")))
+    text = text.translate(str.maketrans(ligatures))
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) >= 12 and sum(len(line.split()) <= 2 for line in lines) / len(lines) >= 0.7:
+        return " ".join(lines)
+    return text
 
 
 def _read_word(filename: str, data: bytes) -> str:
