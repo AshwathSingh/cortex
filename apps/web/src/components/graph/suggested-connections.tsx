@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { JevAssessment, jevAssessment } from "@/components/graph/jev-assessment";
 import { ApiError, apiRequest } from "@/lib/api";
 import type { ConnectionSuggestion } from "@/lib/api-types";
 
@@ -76,28 +77,31 @@ export function SuggestedConnections({
       {items === null && !error ? <p role="status" className="mt-4 text-sm text-muted">Loading…</p> : null}
       {items?.length === 0 ? <p className="mt-4 text-sm text-muted">No connections are waiting for review.</p> : null}
       <ul className="mt-4 space-y-4">
-        {items?.map((item) => (
-          <li key={item.id} className="rounded-lg border border-border/50 p-3 text-sm">
-            <p className="font-medium text-foreground">{item.source.title}</p>
-            <p className="my-1 text-xs text-muted">
-              {label(item.relationship_type)} · {Math.round(item.confidence * 100)}% confidence
-            </p>
-            <p className="font-medium text-foreground">{item.target.title}</p>
-            {item.evidence ? <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-muted">{item.evidence}</p> : null}
-            {canEdit ? (
-              <div className="mt-3 flex gap-2">
-                <button type="button" disabled={busy === item.id} onClick={() => void review(item.id, "approve")}
-                  className="rounded-lg border border-accent-bright/40 px-3 py-1.5 text-xs font-medium text-accent-bright hover:bg-accent/10 disabled:opacity-50">
-                  Approve
-                </button>
-                <button type="button" disabled={busy === item.id} onClick={() => void review(item.id, "reject")}
-                  className="rounded-lg border border-danger/40 px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger/10 disabled:opacity-50">
-                  Reject
-                </button>
-              </div>
-            ) : null}
-          </li>
-        ))}
+        {items?.map((item) => {
+          const assessment = jevAssessment(item.evidence, item.confidence);
+          return (
+            <li key={item.id} className="rounded-lg border border-border/50 p-3 text-sm">
+              <p className="font-medium text-foreground">{item.source.title}</p>
+              <p className="my-1 text-xs text-muted">
+                {label(item.relationship_type)} · {Math.round(item.confidence * 100)}% confidence
+              </p>
+              <p className="font-medium text-foreground">{item.target.title}</p>
+              {assessment ? <JevAssessment assessment={assessment} compact /> : item.evidence ? <p className="mt-2 whitespace-pre-wrap break-words text-xs leading-5 text-muted">{item.evidence}</p> : null}
+              {canEdit ? (
+                <div className="mt-3 flex gap-2">
+                  <button type="button" disabled={busy === item.id} onClick={() => void review(item.id, "approve")}
+                    className="rounded-lg border border-accent-bright/40 px-3 py-1.5 text-xs font-medium text-accent-bright hover:bg-accent/10 disabled:opacity-50">
+                    Approve
+                  </button>
+                  <button type="button" disabled={busy === item.id} onClick={() => void review(item.id, "reject")}
+                    className="rounded-lg border border-danger/40 px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger/10 disabled:opacity-50">
+                    Reject
+                  </button>
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </aside>
   );

@@ -15,7 +15,7 @@ export function GraphEdgeLegend({ showAgent, showManual }: { showAgent: boolean;
       ) : null}
       {showAgent ? (
         <li className="flex items-center gap-2">
-          <span aria-hidden="true" className="block h-0 w-5 border-t-2 border-dashed" style={{ borderColor: "var(--cortex-graph-edge-agent)" }} />
+          <span aria-hidden="true" className="block h-0 w-5 border-t border-dashed" style={{ borderColor: "var(--cortex-graph-edge-agent)" }} />
           Auto-detected
         </li>
       ) : null}
