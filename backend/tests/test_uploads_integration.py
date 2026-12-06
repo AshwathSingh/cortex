@@ -146,7 +146,7 @@ def test_two_documents_coexist_without_sharing_sections(client, graph):
     assert len(nodes_of(client, node_type="DocumentSection")) == 3
 
 
-def test_a_section_detail_read_returns_its_text(client, graph):
+def test_a_section_detail_read_returns_text_and_approved_metadata(client, graph):
     upload(client)
     (section,) = [
         node
@@ -154,14 +154,19 @@ def test_a_section_detail_read_returns_its_text(client, graph):
         if node["title"] == "Scope"
     ]
 
-    details = client.get(
+    response = client.get(
         f"/api/workspaces/{TEST_WORKSPACE_ID}/graph/nodes/DocumentSection/"
         f"{section['key'].split(':', 1)[1]}"
-    ).json()
+    )
+    assert response.status_code == 200
+    details = response.json()
 
+    assert details["title"] == "Scope"
     assert details["content"] == "Ingestion only."
-    assert details["attributes"]["filename"] == "prd.md"
-    assert details["attributes"]["position"] == 0
+    # The detail API intentionally exposes only approved presentation metadata.
+    assert details["attributes"] == {"position": 0}
+    (document,) = nodes_of(client, node_type="Document")
+    assert document["title"] == "prd.md"
 
 
 def test_the_sources_page_counts_the_uploaded_document(client, graph):
