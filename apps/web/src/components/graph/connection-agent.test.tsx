@@ -123,7 +123,7 @@ describe("suggested connections list", () => {
     expect(await screen.findByText("#1 Login bug")).toBeInTheDocument();
     expect(screen.getByText("#2 Auth rewrite")).toBeInTheDocument();
     expect(screen.getByText(/depends on · 55% confidence/)).toBeInTheDocument();
-    expect(screen.getByText(/probability 55%/)).toBeInTheDocument();
+    expect(screen.queryByText(/Jev judged that/)).not.toBeInTheDocument();
   });
 
   it("gives viewers the list but no buttons", async () => {

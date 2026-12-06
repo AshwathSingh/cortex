@@ -2,6 +2,8 @@
 
 import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
+import { JevAssessment, jevAssessment } from "@/components/graph/jev-assessment";
+
 import type { GraphEdge, GraphEdgeDetails, GraphNode, GraphNodeDetails, GraphSelection } from "@/lib/api-types";
 
 export type InspectorState =
@@ -98,6 +100,9 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
   const id = useId();
   const details = state.kind === "node" || state.kind === "edge" ? state.details : null;
   const isEdge = selection.kind === "edge";
+  const assessment = state.kind === "edge" && (state.details.attributes.origin === "agent" || (!state.details.attributes.origin && state.details.type === "AGENT_RELATIONSHIP"))
+    ? jevAssessment(state.details.content, state.details.attributes.confidence)
+    : null;
   const status = details?.attributes.state ?? details?.attributes.status;
   const original = details?.origins.find((origin) => origin.key === details.key && !origin.relationship);
   const heading = state.kind === "edge" && details?.attributes.relationship_type
@@ -134,7 +139,7 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
         {state.kind === "error" ? <p role="alert" className="text-sm text-danger">{isEdge ? "Evidence details unavailable for this edge" : "Evidence details unavailable for this node"}</p> : null}
         {details ? <>
           {state.kind === "edge" ? <div className="mb-5 flex flex-col items-start gap-1 text-sm"><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.source.key })} className="min-h-8 text-left hover:underline">{state.details.source.title}</button><span className="text-xs text-muted">↓ {readable(String(details.attributes.relationship_type || details.type))}</span><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.target.key })} className="min-h-8 text-left hover:underline">{state.details.target.title}</button></div> : null}
-          <ArtifactContent content={details.content} isEdge={isEdge} isDocument={details.type === "Document"} />
+          {assessment ? <JevAssessment assessment={assessment} /> : <ArtifactContent content={details.content} isEdge={isEdge} isDocument={details.type === "Document"} />}
           <MoreDetails details={details} />
           {isEdge && canEdit && onDelete ? <details className="mt-4"><summary className="min-h-8 cursor-pointer text-xs text-muted">Manage relationship</summary><button type="button" onClick={onDelete} className="mt-2 min-h-9 text-xs text-danger">Remove relationship</button></details> : null}
         </> : null}
