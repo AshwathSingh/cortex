@@ -286,3 +286,33 @@ def test_normal_pdf_paragraphs_and_page_breaks_remain_separate():
     text = "A complete paragraph about the first decision.\n\nA complete paragraph about a second decision."
     extracted = extract_document("normal.pdf", pdf_bytes([text, "Third page content."]))
     assert "\n\nThird page content." in extracted.text
+
+
+@pytest.mark.parametrize('separator', ['\n\n', '\n  \n', '\n\n\n', '\r\n\r\n'])
+def test_pdf_repair_preserves_intact_sections_around_fragmented_region(separator):
+    from app.uploads.extract import _repair_pdf_text
+    from app.uploads.sections import split_into_sections
+
+    paragraph = 'This is a normal paragraph explaining the architecture.'
+    fragments = 'The Connection Agent sends candidate pairs to Jev for filtering and verification before proposing relationships.'.split()
+    security = 'Never log API keys or authentication tokens.'
+    page = separator.join(['Architecture', paragraph, '\n'.join(fragments), 'Security', security])
+    repaired = _repair_pdf_text(page)
+    assert repaired == separator.join(['Architecture', paragraph, ' '.join(fragments), 'Security', security])
+    sections = split_into_sections(repaired)
+    assert [section.heading for section in sections] == ['Architecture', 'Security']
+    assert paragraph in sections[0].body
+    assert 'Jev for filtering and verification' in sections[0].body
+    assert sections[1].body == security
+
+
+def test_long_fragmented_pdf_keeps_all_text_in_bounded_sections():
+    from app.uploads.extract import _repair_pdf_text
+    from app.uploads.sections import MAX_SECTION_CHARS, split_into_sections
+
+    words = ('Reliable queue processing preserves durable receipts and verifies every delivery. ' * 100 + 'Unique final passage.').split()
+    sections = split_into_sections(_repair_pdf_text('\n'.join(words)))
+    assert len(sections) > 1
+    assert all(len(section.body) <= MAX_SECTION_CHARS for section in sections)
+    assert ' '.join(' '.join(section.body.split()) for section in sections) == ' '.join(words)
+    assert sections[-1].body.endswith('Unique final passage.')
