@@ -1,7 +1,12 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ACTIVITY_POLL_MS, useConnectionActivity } from "@/lib/use-connection-activity";
+import { ACTIVITY_POLL_MS, useConnectionActivity, isAnalysing } from "@/lib/use-connection-activity";
+
+it('tracks queued jobs before artifact progress starts and ignores stale artifact markers after restart',()=>{
+  expect(isAnalysing({enabled:true,pending_review:0,analysis:{},detection_status:'queued'})).toBe(true);
+  expect(isAnalysing({enabled:true,pending_review:0,analysis:{running:1},detection_status:'idle'})).toBe(false);
+});
 
 const WORKSPACE_ID = "ccccccc0-0000-4000-8000-00000000c0de";
 

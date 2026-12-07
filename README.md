@@ -30,9 +30,9 @@ Wikis and issue trackers don't fix this because they aren't a single source of t
 | 🔍 **Explorer UI**           | Visual graph with filtering, search, zoom/pan, and one-click jumps to the original Slack message or PR. |
 
 > **Status:** GitHub ingestion, the Explorer, authentication, workspace roles,
-> and the assistant UI/API contract are built. The assistant currently uses a
-> deterministic placeholder provider; graph retrieval and a hosted model remain
-> planned. Slack, document uploads, and both agents are also planned.
+> and the assistant UI/API contract are built. The assistant supports an opt-in
+> local Ollama provider that explains workspace evidence in cited paragraphs,
+> with validated source quotations and a separate model grounding check. Hosted providers remain planned. Slack, document uploads, and both agents are also planned.
 
 ## How it works
 
@@ -71,7 +71,7 @@ flowchart LR
 
 1. **Ingest.** A webhook, sync, or upload brings in a raw artifact. The Ingestion service normalizes it into a common format using a shared adapter interface, so new sources can be added without redesigning the pipeline.
 2. **Link to evidence.** The artifact becomes a graph node with a pointer to the original content. Nothing enters the graph without provenance.
-3. **Connect.** The Connection Agent searches for related nodes and proposes relationships as _pending_ edges.
+3. **Connect.** Request a bounded relationship-detection run. New links above 80% are auto-added as inferred; scores from 40% through 80% await review.
 4. **Prune.** On a schedule, the Pruning Agent sweeps the graph for stale or contradictory paths and raises flags.
 5. **Review.** Humans approve or remove proposed edges, and resolve or dismiss flags.
 6. **Ask.** Anyone can query the graph through the UI or the chat assistant.
@@ -111,7 +111,11 @@ Today the graph holds `Repository`, `Author`, `PullRequest`, and `Issue` nodes, 
 
 ### Connection Agent: discover relationships
 
-Runs shortly after each new artifact is ingested. It queries for related nodes and proposes edges, each with a confidence score and supporting evidence. Proposals are **pending** until a user approves, removes, or leaves them. You can also draw relationships manually when the agent misses one.
+Starts only when an editor confirms **Suggest relationships** in the Graph view. The dialog previews
+the comparison count and retry allowance; a run considers at most 100 pairs by default. New results
+above 80% add inferred links automatically; scores from 40% through 80% go to **Review suggestions**.
+Lower scores are discarded. Confidence is not verification, and existing links are not downgraded.
+Sync, uploads, deletion, and chat never start paid detection. See [Connection Agent](docs/CONNECTION_AGENT.md).
 
 ```mermaid
 sequenceDiagram
@@ -119,15 +123,16 @@ sequenceDiagram
     participant ING as Ingestion Service
     participant DB as Knowledge Graph
     participant CA as Connection Agent
+    participant UI as Web Client
 
     GH->>ING: PR / issue event (sync today, webhook planned)
     ING->>ING: Normalize into candidate artifact
     ING->>DB: Write node + evidence link
     DB-->>ING: Ack (node ID)
-    ING->>CA: New artifact ingested
+    UI->>CA: Confirm estimated, bounded detection run
     CA->>DB: Query related nodes
     DB-->>CA: Candidate matches
-    CA->>DB: Propose relationship (pending review)
+    CA->>DB: Add inferred link (>80%) or queue for review (40–80%)
     Note over ING,DB: If ingestion fails, the source is marked with an<br/>error and previously ingested data is untouched.
 ```
 
@@ -153,7 +158,11 @@ sequenceDiagram
 
 ## The Graph-Aware Assistant
 
-The assistant uses **retrieval-augmented generation over your own graph**. It doesn't answer from the LLM's general knowledge. It first retrieves the relevant subgraph and evidence, then prompts the model with that context, and returns the answer with numbered citations back to source artifacts.
+The opt-in local assistant retrieves bounded, workspace-scoped Neo4j evidence and selects quotations from readable source text. It then drafts a concise explanation, validates citation IDs, and runs a separate model grounding check. Rejected explanations fall back to the original quotations. The grounding check reduces unsupported paraphrases but is not a proof of correctness. Sources with missing explanatory text receive an explicit clarification instead of metadata presented as evidence.
+
+Retrieval starts with up to four keyword-ranked artifacts, then follows active artifact relationships for at most two hops to retrieve connected text (eight sources total). Every hop stays within the workspace; author/channel hubs and document sibling fanout are excluded. Linked citations expose their stored directional path, origin, confidence, and relationship evidence through the API. The model receives compact path context and source quotations, with inferred links distinguished from established facts.
+
+`Neo4jEvidenceRetriever(..., expand_graph=False)` provides a keyword-only comparison. The graph-benefit tests use a linked decision without the query keyword: traversal finds it, disconnecting it removes it, and an opt-in Ollama check answers using its citation. This demonstrates connected-evidence recovery on controlled fixtures, not general answer-quality improvement. The read-only evaluation CLI compares evidence recall/precision, distractors, directional paths, empty results, and latency against human-labelled cases; optional local inference measures cited-source coverage. It also reports whether a workspace has active traversable links. See the backend README for corpus format and commands. Traversal now balances candidates across seeds and preserves room for meaningful two-hop evidence; it does not make generic links causal.
 
 ```mermaid
 sequenceDiagram
@@ -161,19 +170,19 @@ sequenceDiagram
     participant UI as Web Client
     participant AS as Assistant Service
     participant DB as Knowledge Graph
-    participant LLM as LLM API
+    participant LLM as Local Ollama
 
     U->>UI: "Why did we move away from Firebase?"
     UI->>AS: Query + workspace ID
     AS->>DB: Retrieve relevant nodes, edges, evidence
     DB-->>AS: Subgraph context
     AS->>LLM: Prompt with grounded context
-    LLM-->>AS: Generated answer
-    AS-->>UI: Answer + citations
+    LLM-->>AS: Quotations and cited explanation
+    AS-->>UI: Grounding-checked explanation or source-text fallback
     UI-->>U: Answer with clickable sources
 ```
 
-Every claim in an answer can be clicked through to the original message, PR, or document, so you never have to take it on faith.
+Each returned citation opens its graph artifact and source details. Conversation history and drafts survive navigation within the workspace session; they are not persisted across a full page reload.
 
 
 ## Tech stack
@@ -193,7 +202,7 @@ What the repository uses today. Items marked _planned_ are in the design but not
 | Testing | pytest (backend), Vitest and Testing Library (frontend) | Backend unit tests need no Docker or network |
 | Local infrastructure | Docker Compose (Postgres, Neo4j) | Named volumes keep data between restarts |
 | Evidence storage | Object store (_planned_) | Keeps large raw content out of the graph |
-| Agents and assistant | Hosted LLM API with strict Pydantic schemas on its output (_planned_) | Focus effort on graph quality and retrieval |
+| Agents and assistant | Local Ollama cited explanations, quote validation and grounding check; hosted providers _planned_ | Focus effort on graph quality and retrieval |
 
 ## Getting started
 
@@ -223,7 +232,7 @@ encryption key when no `.env` exists; existing configuration is preserved. Datab
 setup starts PostgreSQL and Neo4j, waits for authenticated connections, and applies
 both schemas. It never resets volumes or seeds user data. Open
 [http://localhost:3000](http://localhost:3000) and create an account or sign in.
-GitHub, Slack, Discord and hosted assistant credentials are optional; add them to
+GitHub, Slack and Discord credentials are optional; add them to
 `.env` when using those integrations. GitHub's OAuth callback is
 `http://localhost:3000/auth/github/callback`.
 
@@ -323,8 +332,9 @@ docs/images/       Architecture diagram
 | Source sync status | Done |
 | Invite and remove members, delete a workspace | In progress |
 | Slack and document ingestion, evidence store | Planned |
-| Connection Agent, Pruning Agent, flagged issues dashboard | Planned |
-| Graph-Aware Assistant UI and secured placeholder API | Done; graph retrieval and hosted model planned |
+| Connection Agent on-demand detection and review | Done |
+| Pruning Agent, flagged issues dashboard | Planned |
+| Graph-Aware Assistant UI and secured API | Done; opt-in local Ollama cited explanations; hosted providers planned |
 | Jira integration | Stretch |
 
 ## Design principles

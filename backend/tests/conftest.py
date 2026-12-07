@@ -3,6 +3,7 @@ from contextlib import contextmanager
 
 import pytest
 from fastapi.testclient import TestClient
+from neo4j import GraphDatabase
 from neo4j.exceptions import DriverError, Neo4jError
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,7 +11,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.config import settings
 from app.db.base import Base
-from app.db.neo4j_driver import get_driver
 from app.db.postgres import get_session
 from app.db.schema import apply_constraints
 from app.main import app
@@ -36,13 +36,19 @@ def _no_real_jev(monkeypatch):
 @pytest.fixture(scope="session")
 def neo4j_driver():
     """Real Neo4j driver; skips the test if the database isn't reachable."""
+    # The application's lifespan closes its cached driver. Keep the test
+    # session independent so an API shutdown cannot invalidate later fixtures.
+    driver = GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, settings.neo4j_password))
     try:
-        driver = get_driver()
         driver.verify_connectivity()
         apply_constraints(driver)
     except (DriverError, Neo4jError, OSError) as e:
+        driver.close()
         pytest.skip(f"Neo4j not available (docker compose up -d neo4j): {e}")
-    return driver
+    try:
+        yield driver
+    finally:
+        driver.close()
 
 
 @pytest.fixture

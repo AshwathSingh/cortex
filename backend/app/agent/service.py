@@ -1,6 +1,6 @@
 """T-23.2 / T-23.3 / T-23.6: the Connection Agent run.
 
-    artifact ingested -> sweep the workspace for artifacts whose content has not
+    explicit editor request -> sweep the workspace for artifacts whose content has not
     been analysed -> for each: pre-filter candidates (cheap, same workspace) ->
     ask Jev once per pair (all relationship types in one request) -> pick the
     best type -> route by confidence -> upsert through the mutation layer.
@@ -57,6 +57,8 @@ class RunSummary:
     created: int = 0
     pending: int = 0
     updated: int = 0
+    considered: int = 0
+    limited: bool = False
 
 
 class ConnectionAgent:
@@ -79,7 +81,7 @@ class ConnectionAgent:
             max_candidates,
         )
 
-    def run(self, workspace_id: str) -> RunSummary:
+    def run(self, workspace_id: str, *, max_pairs: int | None = None) -> RunSummary:
         summary = RunSummary()
         write_guard = (
             self.write_guard_factory(workspace_id)
@@ -94,16 +96,25 @@ class ConnectionAgent:
             todo = [a for a in pool if a.analysis_hash != content_hash(a)]
             seen: set[frozenset[str]] = set()
             for artifact in todo:
+                candidates = [other for other in find_candidates(artifact, pool, self.max_candidates)
+                              if frozenset((artifact.key, other.key)) not in seen]
+                # Stop between artifacts, so completed content hashes provide
+                # forward progress on the next explicit run. Never save a done
+                # hash for a partially analysed artifact.
+                if max_pairs is not None and summary.considered + len(candidates) > max_pairs:
+                    summary.limited = True
+                    return summary
                 with write_guard():
                     mutations.set_analysis_status(
                         self.driver, workspace_id, artifact.key, "running"
                     )
                 try:
-                    for other in find_candidates(artifact, pool, self.max_candidates):
+                    for other in candidates:
                         pair = frozenset((artifact.key, other.key))
                         if pair in seen:
                             continue
                         seen.add(pair)
+                        summary.considered += 1
                         self._analyse_pair(
                             workspace_id,
                             artifact,

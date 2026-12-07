@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { isCitationNodeKey } from "@/lib/assistant-client";
 import { GraphExplorer } from "@/components/graph/graph-explorer";
 
 export const metadata: Metadata = {
@@ -9,7 +10,10 @@ export const metadata: Metadata = {
 
 export default async function GraphPage({
   params,
+  searchParams,
 }: PageProps<"/workspaces/[workspaceId]/graph">) {
   const { workspaceId } = await params;
-  return <GraphExplorer workspaceId={workspaceId} />;
+  const { node } = await searchParams;
+  const focusNodeKey = isCitationNodeKey(node) ? node : undefined;
+  return <GraphExplorer workspaceId={workspaceId} focusNodeKey={focusNodeKey} />;
 }

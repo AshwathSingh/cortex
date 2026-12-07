@@ -37,7 +37,6 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
-from app.agent.events import emit_artifact_ingested
 from app.db.neo4j_driver import get_driver
 from app.models import DataSource
 from app.services.source_failures import FailureCategory
@@ -167,11 +166,11 @@ async def upload_document(
 
     try:
         extracted = extract_document(filename, data)
+        sections = split_into_sections(extracted.text)
     except tuple(REJECTION_STATUS) as rejection:
         _check_upload_fence(session, workspace_id, filename, revision)
         raise _rejected(session, workspace_id, filename, rejection)
 
-    sections = split_into_sections(extracted.text)
     document = prepare(filename, data, extracted.format, sections)
 
     _check_upload_fence(session, workspace_id, filename, revision)
@@ -204,7 +203,6 @@ async def upload_document(
         DataSource.external_ref != filename,
     ))
     session.commit()
-    emit_artifact_ingested(workspace_id)  # US-23; fire-and-forget, never raises
 
     return UploadResponse(
         filename=filename,

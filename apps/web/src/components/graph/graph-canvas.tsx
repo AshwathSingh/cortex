@@ -121,10 +121,14 @@ export type GraphViewport = {
   offsetX: number;
   offsetY: number;
 };
+export type ConnectionPreview = { source: string; target: string; relationshipType: string };
+
 type GraphCanvasProps = {
   nodes: GraphNode[];
   edges: GraphEdge[];
   highlightedNodeKeys?: string[];
+  hideAgentEdges?: boolean;
+  connectionPreview?: ConnectionPreview | null;
   height?: number;
   onSelectionChange?: (selection: GraphSelection) => void;
   selection?: GraphSelection;
@@ -371,6 +375,8 @@ export function GraphCanvas({
   nodes,
   edges,
   highlightedNodeKeys = NO_HIGHLIGHTS,
+  hideAgentEdges = false,
+  connectionPreview = null,
   height = 560,
   onSelectionChange,
   commentActivity,
@@ -385,6 +391,7 @@ export function GraphCanvas({
   const redrawRef = useRef<(() => void) | null>(null);
   const panRef = useRef<PanGesture | null>(null);
   const didDragRef = useRef(false);
+  const presentationRef = useRef({ hideAgentEdges, connectionPreview });
   const activityRef = useRef<Map<string, CommentActivity>>(new Map());
   const hoveredSelectionRef = useRef<GraphSelection>(null);
   const selectedRef = useRef<GraphSelection>(selection);
@@ -399,6 +406,11 @@ export function GraphCanvas({
     selectedRef.current = selection;
     redrawRef.current?.();
   }, [selection]);
+
+  useEffect(() => {
+    presentationRef.current = { hideAgentEdges, connectionPreview };
+    redrawRef.current?.();
+  }, [hideAgentEdges, connectionPreview]);
 
   // A repaint, not a relayout. Badges change as people comment and as the
   // reader opens threads, and rebuilding the simulation for that would move
@@ -577,13 +589,16 @@ export function GraphCanvas({
         ctx.save();
         const viewport = viewportRef.current;
         const hoveredSelection = hoveredSelectionRef.current;
+        const { hideAgentEdges: hideAgents, connectionPreview: preview } = presentationRef.current;
+        const focusKeys = new Set(preview ? [preview.source, preview.target] : []);
+        const displayedEdges = edges.filter((edge) => !hideAgents || (edge.origin !== "agent" && edge.type !== "AGENT_RELATIONSHIP"));
         ctx.translate(viewport.offsetX, viewport.offsetY);
         ctx.scale(viewport.scale, viewport.scale);
 
         hitNodesRef.current = simulation.nodes.map(({ key, x, y, radius }) => ({
           key, x, y, radius,
         }));
-        hitEdgesRef.current = edges.flatMap((edge) => {
+        hitEdgesRef.current = displayedEdges.flatMap((edge) => {
           const source = simulation.nodeAt(edge.source);
           const target = simulation.nodeAt(edge.target);
           return source && target
@@ -591,7 +606,7 @@ export function GraphCanvas({
             : [];
         });
 
-        for (const edge of edges) {
+        for (const edge of displayedEdges) {
           const source = simulation.nodeAt(edge.source);
           const target = simulation.nodeAt(edge.target);
           if (!source || !target) continue;
@@ -606,7 +621,7 @@ export function GraphCanvas({
             : selected?.kind === "edge" && selected.edge.source === edge.source && selected.edge.target === edge.target && selected.edge.type === edge.type;
           // Keep the overview quiet; reveal local context when an artifact is selected.
           const agent = edge.origin === "agent" || (!edge.origin && edge.type === "AGENT_RELATIONSHIP");
-          ctx.globalAlpha = selected && !focusedEdge && !hoveredEdge ? 0.2 : 1;
+          ctx.globalAlpha = preview ? 0.18 : selected && !focusedEdge && !hoveredEdge ? 0.2 : 1;
           ctx.strokeStyle = hoveredEdge || focusedEdge
             ? withAlpha(hoverColour, 0.7)
             : agent
@@ -623,6 +638,29 @@ export function GraphCanvas({
           if (agent) ctx.setLineDash([]);
         }
         ctx.globalAlpha = 1;
+        if (preview) {
+          const source = simulation.nodeAt(preview.source);
+          const target = simulation.nodeAt(preview.target);
+          if (source && target) {
+            const angle = Math.atan2(target.y - source.y, target.x - source.x);
+            const sx = source.x + Math.cos(angle) * (source.radius + 3);
+            const sy = source.y + Math.sin(angle) * (source.radius + 3);
+            const tx = target.x - Math.cos(angle) * (target.radius + 5);
+            const ty = target.y - Math.sin(angle) * (target.radius + 5);
+            ctx.strokeStyle = hoverColour;
+            ctx.lineWidth = 2.5;
+            ctx.setLineDash([7, 4]);
+            ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(tx, ty); ctx.stroke();
+            ctx.setLineDash([]);
+            if (preview.relationshipType !== "RELATED_TO") {
+              ctx.beginPath();
+              ctx.moveTo(tx - 9 * Math.cos(angle - Math.PI / 6), ty - 9 * Math.sin(angle - Math.PI / 6));
+              ctx.lineTo(tx, ty);
+              ctx.lineTo(tx - 9 * Math.cos(angle + Math.PI / 6), ty - 9 * Math.sin(angle + Math.PI / 6));
+              ctx.stroke();
+            }
+          }
+        }
 
         for (let i = drawOrder.length - 1; i >= 0; i -= 1) {
           const placed = drawOrder[i];
@@ -630,7 +668,8 @@ export function GraphCanvas({
           const colour = node ? colours[node.type] : FALLBACK_COLOUR;
           const shape = nodeShape(node?.type ?? "");
           const selected = selectedRef.current;
-          const highlighted = highlightedKeys.has(placed.key) || (selected?.kind === "node" && selected.key === placed.key);
+          const highlighted = highlightedKeys.has(placed.key) || focusKeys.has(placed.key) || (selected?.kind === "node" && selected.key === placed.key);
+          ctx.globalAlpha = preview && !focusKeys.has(placed.key) ? 0.25 : 1;
           const hovered = hoveredSelection?.kind === "node"
             && hoveredSelection.key === placed.key;
 
@@ -669,6 +708,7 @@ export function GraphCanvas({
 
         // T-27.4: comment badges, drawn above every node and edge so one is
         // never hidden under the thing it belongs to.
+        ctx.globalAlpha = 1;
         const activity = activityRef.current;
         if (activity.size > 0) {
           const badge = (x: number, y: number, unseen: boolean) => {
@@ -695,7 +735,8 @@ export function GraphCanvas({
             ctx.stroke();
           };
 
-          for (const edge of edges) {
+          for (const edge of displayedEdges) {
+            if (preview) continue;
             const entry = activity.get(`edge:${edgeTargetKey(edge)}`);
             if (!entry) continue;
             const source = simulation.nodeAt(edge.source);
@@ -709,6 +750,7 @@ export function GraphCanvas({
           }
 
           for (const placed of drawOrder) {
+            if (preview && !focusKeys.has(placed.key)) continue;
             const entry = activity.get(`node:${placed.key}`);
             if (!entry) continue;
             // Up and to the right of the rim, where a label never goes.
@@ -723,6 +765,7 @@ export function GraphCanvas({
         const claimed: Box[] = [];
 
         for (const placed of drawOrder) {
+          if (preview && !focusKeys.has(placed.key)) continue;
           const node = byKey.get(placed.key);
           if (!node) continue;
           const isHub = isHubType(node.type);
@@ -738,7 +781,7 @@ export function GraphCanvas({
           };
           if (claimed.some((other) => overlaps(box, other))) continue;
           claimed.push(box);
-          const emphasised = highlightedKeys.has(placed.key)
+          const emphasised = focusKeys.has(placed.key) || highlightedKeys.has(placed.key)
             || (hoveredSelection?.kind === "node"
               && hoveredSelection.key === placed.key);
           ctx.fillStyle = isHub || emphasised ? labelColour : dimLabelColour;
@@ -815,6 +858,16 @@ export function GraphCanvas({
     setZoomPercent(Math.round(next.scale * 100));
     redrawRef.current?.();
   }, []);
+
+  function focusPreview() {
+    if (!connectionPreview || !canvasRef.current) return;
+    const pair = hitNodesRef.current.filter((node) => node.key === connectionPreview.source || node.key === connectionPreview.target);
+    if (pair.length !== 2) return;
+    const size = canvasSize(canvasRef.current);
+    const middle = { x: (pair[0].x + pair[1].x) / 2, y: (pair[0].y + pair[1].y) / 2 };
+    const scale = clampZoom(Math.min(1.5, Math.max(1, size.width - 160) / (Math.abs(pair[0].x - pair[1].x) + 100), Math.max(1, size.height - 160) / (Math.abs(pair[0].y - pair[1].y) + 100)));
+    updateViewport({ scale, offsetX: size.width / 2 - middle.x * scale, offsetY: size.height / 2 - middle.y * scale });
+  }
 
   useEffect(() => {
     const maybeCanvas = canvasRef.current;
@@ -953,10 +1006,14 @@ export function GraphCanvas({
 
   return (
     <>
+      {connectionPreview ? <div className="absolute left-3 top-3 z-10 flex flex-wrap items-center gap-2 rounded-md bg-background/90 px-3 py-2 text-xs text-muted">
+        <span>Suggested link preview · not yet approved</span>
+        <button type="button" onClick={focusPreview} className="min-h-9 rounded-md px-2 text-accent-bright hover:bg-surface/50">Focus pair</button>
+      </div> : null}
       <canvas
         ref={canvasRef}
         role="img"
-        aria-label={`Knowledge graph: ${nodes.length} nodes, ${edges.length} connections`}
+        aria-label={`Knowledge graph: ${nodes.length} nodes, ${edges.filter((edge) => !hideAgentEdges || (edge.origin !== "agent" && edge.type !== "AGENT_RELATIONSHIP")).length} connections${connectionPreview ? ", one suggested connection preview" : ""}`}
         aria-describedby="graph-interaction-help"
         className={`absolute inset-0 block size-full touch-none ${
           isHoveringInteractive

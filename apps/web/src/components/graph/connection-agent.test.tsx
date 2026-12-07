@@ -11,6 +11,11 @@ import { isAnalysing } from "@/lib/use-connection-activity";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+beforeEach(() => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value() { this.setAttribute("open", ""); } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value() { this.removeAttribute("open"); } });
+});
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -122,7 +127,7 @@ describe("suggested connections list", () => {
     mount(true);
     expect(await screen.findByText("#1 Login bug")).toBeInTheDocument();
     expect(screen.getByText("#2 Auth rewrite")).toBeInTheDocument();
-    expect(screen.getByText(/depends on · 55% confidence/)).toBeInTheDocument();
+    expect(screen.getByText(/55% agent score/)).toBeInTheDocument();
     expect(screen.queryByText(/Jev judged that/)).not.toBeInTheDocument();
   });
 

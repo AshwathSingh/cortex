@@ -249,3 +249,30 @@ def test_rate_limit_is_scoped_to_authenticated_user_and_workspace(api_db):
         == 200
     )
     assert len(provider.calls) == 3
+
+
+def test_provider_artifact_target_reaches_the_citation_contract(api_db):
+    class ArtifactProvider:
+        async def answer(self, **kwargs):
+            return AssistantAnswer(answer="Artifact answer", citations=(AssistantCitation(
+                id="artifact-1", kind="graph", label="Message", description="Original context",
+                node_key="Message:slack/C1/123.456",
+            ),))
+
+    client, _, _ = setup(api_db, provider=ArtifactProvider())
+    response = client.post(URL, json={"question": "What was decided?"})
+    assert response.status_code == 200
+    assert response.json()["citations"][0]["node_key"] == "Message:slack/C1/123.456"
+
+
+def test_citation_response_preserves_traversal_provenance():
+    from app.api.assistant import AssistantCitationResponse
+    path = [{'source': 'PullRequest:7', 'target': 'Issue:42', 'type': 'IMPLEMENTS', 'origin': 'manual'}]
+    response = AssistantCitationResponse(id='E1', kind='graph', label='Change', description='Source text', node_key='PullRequest:7', path=path)
+    assert response.model_dump()['path'] == path
+
+
+def test_jira_citation_target_is_supported():
+    from app.api.assistant import AssistantCitationResponse
+    citation = AssistantCitationResponse(id="E1", kind="graph", label="Queue", description="Jira source", node_key="JiraIssue:jira/100")
+    assert citation.node_key == "JiraIssue:jira/100"

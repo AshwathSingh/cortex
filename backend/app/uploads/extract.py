@@ -18,6 +18,7 @@ than silently ingested as an empty document.
 """
 
 import io
+import re
 from dataclasses import dataclass
 
 #: Extensions accepted, mapped to the reader used. Checked on the filename
@@ -134,7 +135,7 @@ def _read_pdf(filename: str, data: bytes) -> str:
                 raise UnreadableDocument(
                     f"{filename} is password-protected."
                 ) from error
-        pages = [page.extract_text() or "" for page in reader.pages]
+        pages = [_repair_pdf_text(page.extract_text() or "") for page in reader.pages]
     except UnreadableDocument:
         raise
     except (PyPdfError, ValueError, OSError, KeyError) as error:
@@ -144,6 +145,24 @@ def _read_pdf(filename: str, data: bytes) -> str:
     # Blank line between pages: it is a real boundary, and the sectioner treats
     # it as one.
     return "\n\n".join(page.strip() for page in pages if page.strip())
+
+
+def _repair_pdf_text(text: str) -> str:
+    """Repair common text-layer artifacts without changing non-PDF inputs.
+
+    Join word-per-line fragments within a paragraph, preserving blank-line
+    boundaries so intact headings and paragraphs elsewhere on the page survive.
+    Ambiguous blank lines are kept rather than flattening document structure.
+    Page boundaries remain outside here.
+    """
+    ligatures = dict(zip("ﬀﬁﬂﬃﬄﬅﬆ", ("ff", "fi", "fl", "ffi", "ffl", "st", "st")))
+    text = text.translate(str.maketrans(ligatures))
+    parts = re.split(r"(\r?\n(?:[ \t]*\r?\n)+)", text)
+    for index in range(0, len(parts), 2):
+        lines = [line.strip() for line in parts[index].splitlines() if line.strip()]
+        if len(lines) >= 12 and sum(len(line.split()) <= 2 for line in lines) / len(lines) >= 0.7:
+            parts[index] = " ".join(lines)
+    return "".join(parts)
 
 
 def _read_word(filename: str, data: bytes) -> str:
