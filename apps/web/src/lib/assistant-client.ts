@@ -10,6 +10,7 @@ export type AssistantCitation = {
   kind: AssistantCitationKind;
   label: string;
   description: string;
+  node_key?: string | null;
 };
 
 export type AssistantHistoryMessage = {
@@ -26,6 +27,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+export function isCitationNodeKey(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 1000
+    && /^(Author|PullRequest|Issue|JiraIssue|Document|DocumentSection|Channel|Message):[^\r\n]+$/.test(value);
+}
+
 function parseCitation(value: unknown): AssistantCitation {
   if (!isRecord(value)) throw new Error("Invalid assistant citation.");
   const { id, kind, label, description } = value;
@@ -40,7 +46,11 @@ function parseCitation(value: unknown): AssistantCitation {
   ) {
     throw new Error("Invalid assistant citation.");
   }
-  return { id, kind, label, description };
+  const node_key = value.node_key;
+  if (node_key != null && !isCitationNodeKey(node_key)) {
+    throw new Error("Invalid assistant citation target.");
+  }
+  return { id, kind, label, description, ...(node_key != null ? { node_key } : {}) };
 }
 
 function parseAssistantResponse(value: unknown): AssistantResponse {

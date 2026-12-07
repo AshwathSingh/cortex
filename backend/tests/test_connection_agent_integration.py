@@ -79,6 +79,16 @@ def test_active_edge_has_full_provenance_and_is_not_duplicated(graph):
     assert set(statuses.values()) == {"done"}
 
 
+@pytest.mark.parametrize('confidence,status',[(0.8,'pending_review'),(0.80001,'active')])
+def test_eighty_percent_boundary_is_applied_to_real_graph_writes(graph,confidence,status):
+    seed(graph.driver)
+    a,fake=agent(graph.driver,confidence)
+    a.threshold=0.8
+    a.run(WS,max_pairs=1)
+    assert agent_edges(graph)[0]['status']==status
+    assert len(fake.calls)==1
+
+
 def test_mid_confidence_is_pending_and_hidden_from_graph_queries(graph, api_db):
     client, sessions = api_db
     seed(graph.driver)

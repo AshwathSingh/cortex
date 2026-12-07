@@ -465,19 +465,19 @@ def test_a_sync_that_finishes_after_the_project_selection_changes_does_not_clobb
         assert conn.selected_project_keys == ["OPS"] and conn.last_sync_cursor is None
 
 
-def test_a_sync_that_found_nothing_does_not_wake_the_agent(editor, monkeypatch):
-    from app.sources import pipeline
+def test_jira_sync_never_starts_relationship_detection(editor, monkeypatch):
+    from app.agent import events
 
     client, _ = editor
     woken = []
-    monkeypatch.setattr(pipeline, "emit_artifact_ingested", woken.append)
+    monkeypatch.setattr(events, "request_analysis", lambda *args, **kwargs: woken.append(args))
     pages = [PAGE, {"issues": [], "isLast": True}]
     use(jira(pages=pages, projects=PROJECTS), Driver())
     connect(client, ["KAN"])
     client.post("/api/ingest/jira", json={"workspace_id": WS})  # imports 1 issue
-    assert len(woken) == 1
+    assert not woken
     assert client.post("/api/ingest/jira", json={"workspace_id": WS}).json()["issues"] == 0
-    assert len(woken) == 1  # nothing new, so no workspace-wide agent scan
+    assert not woken  # neither changed nor empty syncs may start paid detection
 
 
 def test_a_project_key_with_a_trailing_newline_is_rejected(editor):

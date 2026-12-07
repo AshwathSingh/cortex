@@ -69,7 +69,7 @@ export type SourceSyncStatus = "PENDING" | "SUCCESS" | "FAILED";
 
 /** Mirrors the `KIND_*` constants in `app.sources.base` and the `kind` values
  *  `data_sources` holds. */
-export type SourceKind = "github" | "upload" | "slack" | "discord";
+export type SourceKind = "github" | "upload" | "slack" | "discord" | "jira";
 
 /** The providers connected through an authorisation flow rather than a URL. */
 export type ChatKind = "slack" | "discord";
@@ -242,6 +242,20 @@ export type ConnectionSummary = {
   pending_review: number;
   /** Artifacts by analysis status: pending | running | done | failed | unanalysed. */
   analysis: Record<string, number>;
+  detection_status?: "idle" | "queued" | "running" | "complete" | "limited" | "failed";
+  run_id?: string | null;
+  last_run?: { created: number; pending: number; updated: number; failed: number; considered: number; limited: boolean } | null;
+};
+
+export type ConnectionDetectionPlan = {
+  revision: string;
+  artifacts: number;
+  candidate_pairs: number;
+  comparisons: number;
+  max_requests: number;
+  auto_add_above: number;
+  review_floor: number;
+  run_limit: number;
 };
 
 export type GraphOrigin = {

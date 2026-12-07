@@ -1,7 +1,7 @@
 """Typed boundary between the assistant API and an answer provider.
 
-The placeholder provider keeps US-34 deterministic. A hosted model adapter can
-implement ``AssistantProvider`` later without changing the API or frontend.
+The placeholder provider keeps US-34 deterministic; the Ollama adapter adds
+cited local explanations with validated source quotations without changing the API.
 Provider adapters must validate model output before constructing these types.
 """
 
@@ -26,6 +26,8 @@ class AssistantCitation:
     kind: CitationKind
     label: str
     description: str
+    node_key: str | None = None
+    path: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

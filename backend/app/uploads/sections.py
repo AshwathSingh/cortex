@@ -23,6 +23,8 @@ node that cannot be rendered is worse than an inelegant break.
 import re
 from dataclasses import dataclass
 
+from app.uploads.extract import UnreadableDocument
+
 #: What a section aims to be. Roughly a long paragraph or two: big enough to
 #: carry an argument, small enough to read inside the inspector panel.
 TARGET_SECTION_CHARS = 1_200
@@ -38,6 +40,10 @@ _MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+(?P<text>\S.*)$")
 #: or "Non-goals". Word and PDF exports lose heading styling, so this is the
 #: only signal left.
 _PLAIN_HEADING = re.compile(r"^(?P<text>[^\n]{1,80})$")
+class TooManySections(UnreadableDocument):
+    """Refuse before writing rather than silently omitting the document tail."""
+
+
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -74,6 +80,10 @@ def _looks_like_heading(line: str, following: list[str]) -> bool:
     # A line of prose that merely lacks a full stop is not a heading; a heading
     # has something under it.
     if not any(item.strip() for item in following):
+        return False
+    next_line = next((item.strip() for item in following if item.strip()), "")
+    # A word-per-line PDF stream is prose, not a succession of headings.
+    if len(next_line.split()) < 3 and not next_line.endswith((".", "!", "?")):
         return False
     words = stripped.split()
     if len(words) > 12:
@@ -139,7 +149,8 @@ def split_into_sections(text: str) -> list[DocumentSection]:
     for index, line in enumerate(lines):
         markdown = _MARKDOWN_HEADING.match(line.strip())
         following = lines[index + 1 : index + 6]
-        if markdown or _looks_like_heading(line, following):
+        if markdown or ((index == 0 or not lines[index - 1].strip())
+                        and _looks_like_heading(line, following)):
             if heading is not None or any(item.strip() for item in body):
                 groups.append((heading, body))
             heading = (
@@ -177,7 +188,12 @@ def split_into_sections(text: str) -> list[DocumentSection]:
             )
 
     sections = _merge_tiny(sections)
-    return _renumber(sections[:MAX_SECTIONS])
+    if len(sections) > MAX_SECTIONS:
+        raise TooManySections(
+            f"This document produces {len(sections)} sections, over the {MAX_SECTIONS} section limit. "
+            "Split it into smaller files and upload again. No content was indexed."
+        )
+    return _renumber(sections)
 
 
 def _pack(paragraphs: list[str]) -> list[str]:

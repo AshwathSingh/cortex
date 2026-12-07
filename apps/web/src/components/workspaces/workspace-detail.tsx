@@ -2,13 +2,15 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { CortexMark } from "@/components/brand/cortex-mark";
 import { ApiError } from "@/lib/api";
 import {
   askAssistant,
   type AssistantHistoryMessage,
+  type AssistantCitation,
 } from "@/lib/assistant-client";
 
+import { AssistantEvidencePanel } from "./assistant-evidence-panel";
+import { AssistantQuestionNavigator } from "./assistant-question-navigator";
 import { AssistantComposer } from "./assistant-composer";
 import {
   type AssistantTurn,
@@ -17,6 +19,8 @@ import {
 } from "./assistant-conversation-context";
 import { AssistantConversationTurn } from "./assistant-conversation-turn";
 import { useWorkspace } from "./workspace-context";
+
+const EMPTY_TURNS: AssistantTurn[] = [];
 
 const promptSuggestions = [
   "Why was this architecture chosen?",
@@ -92,10 +96,13 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
   const { user, workspace } = useWorkspace();
   const {
     activeConversation,
+    draft: prompt,
+    setDraft: setPrompt,
     beginTurn,
     completeTurn,
     failTurn,
     retryTurn,
+    cancelTurn,
     startNewConversation: beginNewConversation,
   } = useAssistantConversations();
   const promptInput = useRef<HTMLTextAreaElement>(null);
@@ -103,38 +110,44 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
   const activeRequest = useRef<AbortController | null>(null);
   const previousWorkspaceId = useRef(workspaceId);
   const previousConversationId = useRef<string | null>(null);
+  const scrollState = useRef({ conversationId: "", turns: 0 });
+  const activeHandle = useRef<AssistantTurnHandle | null>(null);
+  const evidenceTrigger = useRef<HTMLButtonElement | null>(null);
+  const [evidenceSelection, setEvidenceSelection] = useState<{ turnId: string; referenceId: string } | null>(null);
+  const [showLatest, setShowLatest] = useState(false);
   const [headingVariantIndex, setHeadingVariantIndex] = useState(0);
-  const [prompt, setPrompt] = useState("");
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const turns = activeConversation?.turns ?? [];
+  const turns = activeConversation?.turns ?? EMPTY_TURNS;
 
   useEffect(() => {
-    const workspaceChanged = previousWorkspaceId.current !== workspaceId;
-    previousWorkspaceId.current = workspaceId;
-    if (workspaceChanged) {
-      setPrompt("");
-      setCopiedTurnId(null);
-    }
-
-    const timeout = window.setTimeout(() => {
-      setHeadingVariantIndex(chooseHeadingVariant(workspaceId));
-      if (workspaceChanged) promptInput.current?.focus();
-    }, 0);
-    return () => window.clearTimeout(timeout);
+    const timer = window.setTimeout(() => setHeadingVariantIndex(chooseHeadingVariant(workspaceId)), 0);
+    return () => window.clearTimeout(timer);
   }, [workspaceId]);
 
   useEffect(() => {
+    if (previousWorkspaceId.current !== workspaceId) {
+      previousWorkspaceId.current = workspaceId;
+      promptInput.current?.focus();
+    }
     return () => {
       activeRequest.current?.abort();
+      if (activeHandle.current) cancelTurn(activeHandle.current);
       activeRequest.current = null;
+      activeHandle.current = null;
     };
-  }, [workspaceId]);
+  }, [workspaceId, cancelTurn]);
 
   useEffect(() => {
     const history = conversationHistory.current;
-    if (history) history.scrollTop = history.scrollHeight;
-  }, [activeConversation?.turns]);
+    const conversationId = activeConversation?.id ?? "";
+    const previous = scrollState.current;
+    if (history && (previous.conversationId !== conversationId || turns.length > previous.turns
+      || history.scrollHeight - history.scrollTop - history.clientHeight < 120)) {
+      history.scrollTop = history.scrollHeight;
+    }
+    scrollState.current = { conversationId, turns: turns.length };
+  }, [activeConversation?.id, turns]);
 
   useEffect(() => {
     if (previousConversationId.current && !activeConversation) {
@@ -148,10 +161,19 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
     promptInput.current?.focus();
   }
 
-  function startNewConversation() {
+  function cancelResponse() {
     activeRequest.current?.abort();
+    if (activeHandle.current) cancelTurn(activeHandle.current);
+    activeRequest.current = null;
+    activeHandle.current = null;
+    setIsSubmitting(false);
+    promptInput.current?.focus();
+  }
+
+  function startNewConversation() {
+    cancelResponse();
     beginNewConversation();
-    setPrompt("");
+    setShowLatest(false);
     setCopiedTurnId(null);
   }
 
@@ -172,28 +194,42 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
     const normalizedQuestion = question.trim();
     if (!normalizedQuestion) return;
 
+    const retryIndex = existingHandle
+      ? turns.findIndex((turn) => turn.id === existingHandle.turnId)
+      : -1;
+    if (existingHandle && retryIndex < 0) return;
+    // A retry belongs to its original point in the conversation. Later turns
+    // must not change the topic used to resolve its follow-up question.
+    const history = historyFromTurns(existingHandle ? turns.slice(0, retryIndex) : turns);
+
     const handle = existingHandle ?? beginTurn(normalizedQuestion);
     if (existingHandle) retryTurn(existingHandle);
     else setPrompt("");
 
     const controller = new AbortController();
     activeRequest.current = controller;
+    activeHandle.current = handle;
     setIsSubmitting(true);
     try {
       const response = await askAssistant({
         workspaceId,
         question: normalizedQuestion,
-        history: historyFromTurns(turns),
+        history,
         signal: controller.signal,
       });
-      completeTurn(handle, response);
+      if (!controller.signal.aborted) completeTurn(handle, response);
     } catch (error) {
-      failTurn(handle, requestErrorMessage(error));
+      if (!controller.signal.aborted) failTurn(handle, requestErrorMessage(error));
     } finally {
       if (activeRequest.current === controller) {
         activeRequest.current = null;
+        activeHandle.current = null;
         setIsSubmitting(false);
-        window.setTimeout(() => promptInput.current?.focus(), 0);
+        window.setTimeout(() => {
+          if (document.activeElement === document.body || promptInput.current?.form?.contains(document.activeElement)) {
+            promptInput.current?.focus();
+          }
+        }, 0);
       }
     }
   }
@@ -206,56 +242,78 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
     });
   }
 
+  const evidenceTurn = turns.find((turn) => turn.id === evidenceSelection?.turnId && turn.status === "complete");
+  const selectedReference = evidenceTurn?.references.find((reference) => reference.id === evidenceSelection?.referenceId);
+
+  function inspectReference(turnId: string, reference: AssistantCitation, trigger: HTMLButtonElement) {
+    evidenceTrigger.current = trigger;
+    setEvidenceSelection({ turnId, referenceId: reference.id });
+    requestAnimationFrame(() => {
+      if (document.activeElement === trigger || document.activeElement === document.body) {
+        document.getElementById("assistant-evidence-heading")?.focus();
+      }
+    });
+  }
+
+  function closeEvidence() {
+    setEvidenceSelection(null);
+    requestAnimationFrame(() => {
+      if (evidenceTrigger.current?.isConnected && document.activeElement === document.body) evidenceTrigger.current.focus();
+    });
+  }
+
+  function jumpToTurn(turnId: string) {
+    const navigate = () => {
+      const turn = document.getElementById(`assistant-turn-${turnId}`);
+      const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      turn?.scrollIntoView({ block: "start", behavior: reduceMotion ? "auto" : "smooth" });
+      turn?.focus({ preventScroll: true });
+    };
+    if (selectedReference) {
+      setEvidenceSelection(null);
+      requestAnimationFrame(navigate);
+    } else navigate();
+  }
+
   const [headingPrefix, headingSuffix] = headingVariants[headingVariantIndex];
   const hasMessages = turns.length > 0;
   const userLabel = user?.display_name?.trim() || user?.email || "You";
-  const conversationTitle = activeConversation?.title ?? "Graph-Aware Assistant";
+  const conversationTitle = activeConversation?.title ?? "Chat";
 
   return (
     <main className="flex h-[calc(100dvh-var(--cortex-mobile-header-height))] min-h-[30rem] flex-col overflow-hidden lg:h-dvh">
-      {hasMessages ? (
-        <header className="flex h-[4.25rem] shrink-0 items-center justify-between gap-6 border-b border-border/20 px-[var(--cortex-page-gutter)]">
-          <div className="flex min-w-0 items-center gap-3">
-            <CortexMark className="size-7 shrink-0" />
-            <span className="shrink-0 text-sm font-medium text-muted">Cortex</span>
-            <span aria-hidden="true" className="text-lg text-subtle/70">/</span>
-            <h1 id="assistant-session-heading" title={conversationTitle} className="truncate text-base font-medium tracking-[-0.015em] text-foreground">
-              {conversationTitle}
-            </h1>
-          </div>
-          <button type="button" onClick={startNewConversation} className="flex min-h-9 shrink-0 items-center gap-2 rounded-lg border border-border/30 bg-surface/35 px-3 text-xs font-medium text-muted transition-[background,border-color,color] hover:border-border/55 hover:bg-surface/65 hover:text-foreground">
-            <span aria-hidden="true" className="text-base leading-none">+</span>
-            New conversation
-          </button>
-        </header>
-      ) : null}
-
-      <div className="mx-auto flex min-h-0 w-full max-w-[76rem] flex-1 flex-col px-[var(--cortex-page-gutter)] pb-8 pt-6">
-        <section aria-labelledby={hasMessages ? "assistant-session-heading" : "ask-cortex-heading"} className={`mx-auto flex min-h-0 w-full max-w-[51rem] flex-1 flex-col ${hasMessages ? "" : "justify-center pb-24"}`}>
-          {!hasMessages ? (
-            <>
-              <h1 id="ask-cortex-heading" className="text-center text-[clamp(1.65rem,3vw,2.25rem)] font-medium leading-tight tracking-[-0.035em] text-foreground">
-                {headingPrefix}{" "}
-                <span className="decoration-border decoration-dotted underline underline-offset-4">{workspace?.name ?? "this workspace"}</span>
-                {headingSuffix}
-              </h1>
-              <p className="mx-auto mt-3 max-w-[38rem] text-center text-sm leading-6 text-subtle">
-                Trace project decisions, surface contradictions, and connect answers to workspace evidence.
-              </p>
-            </>
-          ) : null}
-
-          {hasMessages ? (
-            <div ref={conversationHistory} aria-label="Conversation history" className="mt-5 min-h-0 flex-1 overflow-y-auto pr-2">
-              <ol aria-live="polite" className="divide-y divide-border/20">
+      {hasMessages ? <header className="flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-border/20 px-[var(--cortex-page-gutter)] py-3">
+        <div className="min-w-0">
+          <p className="text-xs text-subtle">{workspace?.name ?? "Workspace"}</p>
+          <h1 id="assistant-session-heading" title={conversationTitle} className="mt-1 truncate text-sm font-medium text-foreground">{conversationTitle}</h1>
+        </div>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+          <AssistantQuestionNavigator key={activeConversation?.id} questions={turns} onSelect={jumpToTurn} />
+        <button type="button" onClick={startNewConversation} aria-label="New conversation" title="New conversation" disabled={!hasMessages && !isSubmitting} className="inline-flex min-h-11 min-w-11 shrink-0 sm:min-h-9 items-center gap-1.5 rounded-md px-2 text-xs text-muted hover:bg-surface/40 hover:text-foreground disabled:opacity-40">
+          <span aria-hidden="true">+</span> <span className="hidden sm:inline">New conversation</span>
+        </button>
+        </div>
+      </header> : null}
+      <div className="flex min-h-0 flex-1">
+      <div className={`mx-auto min-h-0 w-full flex-1 flex-col ${selectedReference ? "hidden lg:flex" : "flex"} px-[var(--cortex-page-gutter)] ${hasMessages ? "max-w-[66rem]" : "max-w-[76rem] pb-8 pt-6"}`}>
+        <section aria-labelledby={hasMessages ? "assistant-session-heading" : "ask-cortex-heading"} className={`mx-auto flex min-h-0 w-full flex-1 flex-col ${hasMessages ? "max-w-[48rem]" : "max-w-[51rem] justify-center pb-24"}`}>
+          <div ref={conversationHistory} aria-label={hasMessages ? "Conversation history" : undefined}
+            onScroll={(event) => {
+              const history = event.currentTarget;
+              setShowLatest(history.scrollHeight - history.scrollTop - history.clientHeight > 120);
+            }} className={hasMessages ? "min-h-0 flex-1 overflow-y-auto py-6" : "shrink-0"}>
+            {hasMessages ? (
+              <ol className="space-y-8">
                 {turns.map((turn, turnIndex) => (
-                  <li key={turn.id} className="py-8 first:pt-3">
+                  <li key={turn.id}>
                     <AssistantConversationTurn
                       turn={turn}
                       turnIndex={turnIndex}
-                      workspaceId={workspaceId}
                       userLabel={userLabel}
                       isCopied={copiedTurnId === turn.id}
+                      isLatest={turnIndex === turns.length - 1}
+                      selectedReferenceId={evidenceTurn?.id === turn.id ? selectedReference?.id : undefined}
+                      onInspectReference={(reference, trigger) => inspectReference(turn.id, reference, trigger)}
                       onCopy={() => void copyAnswer(turn)}
                       onRetry={() => retryQuestion(turn)}
                       onSelectSuggestion={selectSuggestion}
@@ -264,9 +322,26 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
                   </li>
                 ))}
               </ol>
+            ) : (
+              <>
+                <h1 id="ask-cortex-heading" className="text-center text-[clamp(1.65rem,3vw,2.25rem)] font-medium leading-tight tracking-[-0.035em] text-foreground">
+                  {headingPrefix}{" "}
+                  <span className="decoration-border decoration-dotted underline underline-offset-4">{workspace?.name ?? "this workspace"}</span>
+                  {headingSuffix}
+                </h1>
+                <p className="mx-auto mt-3 max-w-[38rem] text-center text-sm leading-6 text-subtle">Trace project decisions, surface contradictions, and connect answers to workspace evidence.</p>
+              </>
+            )}
+          </div>
+          {hasMessages && showLatest ? (
+            <div className="flex shrink-0 justify-center pt-2">
+              <button type="button" onClick={() => {
+                const history = conversationHistory.current;
+                if (history) history.scrollTop = history.scrollHeight;
+                setShowLatest(false);
+              }} className="min-h-9 rounded-full border border-border/30 bg-background px-3 text-xs text-muted hover:text-foreground">Jump to latest ↓</button>
             </div>
           ) : null}
-
           <AssistantComposer
             inputRef={promptInput}
             workspaceId={workspaceId}
@@ -276,21 +351,21 @@ export function WorkspaceDetail({ workspaceId }: { workspaceId: string }) {
             isSubmitting={isSubmitting}
             onPromptChange={setPrompt}
             onSubmit={() => void sendQuestion(prompt)}
+            onCancel={cancelResponse}
           />
-
           {!hasMessages ? (
             <section aria-labelledby="prompt-suggestions" className="mt-6">
               <h2 id="prompt-suggestions" className="sr-only">Try asking</h2>
-              <div className="flex items-center justify-center gap-1 text-xs text-subtle">
+              <div className="flex flex-wrap items-center justify-center gap-1 text-xs text-subtle">
                 {promptSuggestions.map((suggestion) => (
-                  <button key={suggestion} type="button" onClick={() => selectSuggestion(suggestion)} className="min-h-8 rounded-lg px-3 transition-colors hover:bg-surface/45 hover:text-muted">
-                    {suggestion}
-                  </button>
+                  <button key={suggestion} type="button" onClick={() => selectSuggestion(suggestion)} className="min-h-8 rounded-lg px-3 transition-colors hover:bg-surface/45 hover:text-muted">{suggestion}</button>
                 ))}
               </div>
             </section>
           ) : null}
         </section>
+      </div>
+      {selectedReference && evidenceTurn ? <AssistantEvidencePanel reference={selectedReference} question={evidenceTurn.question} workspaceId={workspaceId} onClose={closeEvidence} /> : null}
       </div>
     </main>
   );

@@ -24,8 +24,12 @@ type State =
 export function useWorkspaceFlags(workspaceId: string) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [version, setVersion] = useState(0);
+  const [isChecking, setIsChecking] = useState(true);
 
-  const refresh = useCallback(() => setVersion((current) => current + 1), []);
+  const refresh = useCallback(() => {
+    setIsChecking(true);
+    setVersion((current) => current + 1);
+  }, []);
   useEffect(() => subscribeSourceRemovals(workspaceId, refresh), [workspaceId, refresh]);
 
   useEffect(() => {
@@ -37,7 +41,7 @@ export function useWorkspaceFlags(workspaceId: string) {
           `/api/workspaces/${workspaceId}/flags`,
           { signal: controller.signal },
         );
-        setState({ kind: "ready", data });
+        if (!controller.signal.aborted) setState({ kind: "ready", data });
       } catch (requestError) {
         if (controller.signal.aborted) return;
         setState({
@@ -48,6 +52,8 @@ export function useWorkspaceFlags(workspaceId: string) {
               : "Unable to check this workspace for review items.",
           status: requestError instanceof ApiError ? requestError.status : null,
         });
+      } finally {
+        if (!controller.signal.aborted) setIsChecking(false);
       }
     }
 
@@ -55,5 +61,5 @@ export function useWorkspaceFlags(workspaceId: string) {
     return () => controller.abort();
   }, [version, workspaceId]);
 
-  return { state, refresh, isChecking: state.kind === "loading" };
+  return { state, refresh, isChecking };
 }

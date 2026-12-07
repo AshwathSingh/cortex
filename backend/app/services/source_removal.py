@@ -285,9 +285,6 @@ def remove_source(
             channel_id=channel_id,
             counts=counts,
         )
-    from app.agent.events import emit_artifact_ingested
-
-    emit_artifact_ingested(workspace_id)
 
 
 CHANNELS = """

@@ -11,7 +11,7 @@ export const ACTIVITY_POLL_MS = 5_000;
 /**
  * How many extra polls to run after a trigger (an ingestion or a manual
  * refresh) even once a read reports nothing in flight. The agent job is
- * queued on a background thread pool (see `events.emit_artifact_ingested`),
+ * queued on a background thread pool after an explicit detection request,
  * so the very first read after ingestion can land before that thread has
  * marked anything "running" -- without this grace window, that one early,
  * unlucky read would permanently stop polling and the resulting edges would
@@ -21,6 +21,7 @@ export const ACTIVITY_GRACE_POLLS = 3;
 
 /** True while artifacts are queued or being analysed, i.e. new edges may still arrive. */
 export function isAnalysing(summary: ConnectionSummary | null): boolean {
+  if (summary?.detection_status) return summary.detection_status === "queued" || summary.detection_status === "running";
   return Boolean(summary && ((summary.analysis?.running ?? 0) + (summary.analysis?.pending ?? 0)) > 0);
 }
 

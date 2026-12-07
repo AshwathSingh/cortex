@@ -16,7 +16,7 @@ import type {
 
 export type AssistantReference = AssistantCitation;
 
-export type AssistantTurnStatus = "pending" | "complete" | "error";
+export type AssistantTurnStatus = "pending" | "complete" | "error" | "cancelled";
 
 export type AssistantTurn = {
   id: string;
@@ -51,6 +51,8 @@ export type AssistantTurnHandle = {
 
 type AssistantConversationContextValue = WorkspaceConversationState & {
   activeConversation: AssistantConversation | null;
+  draft: string;
+  setDraft: (value: string) => void;
   beginTurn: (question: string) => AssistantTurnHandle;
   completeTurn: (
     handle: AssistantTurnHandle,
@@ -58,6 +60,7 @@ type AssistantConversationContextValue = WorkspaceConversationState & {
   ) => void;
   failTurn: (handle: AssistantTurnHandle, message: string) => void;
   retryTurn: (handle: AssistantTurnHandle) => void;
+  cancelTurn: (handle: AssistantTurnHandle) => void;
   selectConversation: (conversationId: string) => void;
   startNewConversation: () => void;
 };
@@ -92,12 +95,19 @@ export function AssistantConversationProvider({
       conversationId: null,
     });
 
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   const conversations =
     workspaceConversations[workspaceId] ?? EMPTY_CONVERSATIONS;
   const activeConversationId =
     activeSelection.workspaceId === workspaceId
       ? activeSelection.conversationId
       : null;
+
+  const draftKey = `${workspaceId}:${activeConversationId ?? "new"}`;
+  const draft = drafts[draftKey] ?? "";
+  const setDraft = useCallback((value: string) => {
+    setDrafts((current) => ({ ...current, [draftKey]: value }));
+  }, [draftKey]);
 
   const beginTurn = useCallback(
     (question: string) => {
@@ -234,6 +244,10 @@ export function AssistantConversationProvider({
     [updateTurn],
   );
 
+  const cancelTurn = useCallback((handle: AssistantTurnHandle) => {
+    updateTurn(handle, (turn) => ({ ...turn, status: "cancelled", error: null }));
+  }, [updateTurn]);
+
   const selectConversation = useCallback(
     (conversationId: string) => {
       if (
@@ -262,21 +276,27 @@ export function AssistantConversationProvider({
       conversations,
       activeConversationId,
       activeConversation,
+      draft,
+      setDraft,
       beginTurn,
       completeTurn,
       failTurn,
       retryTurn,
+      cancelTurn,
       selectConversation,
       startNewConversation,
     }),
     [
       activeConversation,
       activeConversationId,
+      draft,
+      setDraft,
       beginTurn,
       completeTurn,
       conversations,
       failTurn,
       retryTurn,
+      cancelTurn,
       selectConversation,
       startNewConversation,
     ],

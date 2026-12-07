@@ -51,8 +51,8 @@ def build_questions() -> dict[str, str]:
 
 
 def route(confidence: float, threshold: float, review_floor: float) -> Route:
-    """The team's three-way rule; both boundaries are inclusive."""
-    if confidence >= threshold:
+    """Only scores strictly above the threshold auto-add; the floor is inclusive."""
+    if confidence > threshold:
         return "active"
     if confidence >= review_floor:
         return "pending_review"
