@@ -14,8 +14,10 @@ write disagreed on the canonical form of a UUID, filtering would silently return
 nothing. Do not reimplement it here.
 """
 
+import json
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from neo4j import Driver
@@ -493,11 +495,9 @@ def _origin(
 # Presentation metadata is opt-in. IDs remain in the typed navigation fields;
 # credentials, hashes, provider references and new properties never flow through
 # the generic attributes dictionary to the inspector.
-DETAIL_ATTRIBUTE_NAMES = frozenset({
-    "state", "status", "status_category", "priority", "issue_type", "format",
-    "section_count", "position", "created_at", "updated_at", "closed_at",
-    "merged_at", "uploaded_at", "origin", "relationship_type", "confidence",
-})
+DETAIL_ATTRIBUTE_NAMES = frozenset(
+    json.loads(Path(__file__).with_name("detail-attributes.json").read_text())
+)
 
 
 def detail_attributes(props: dict[str, Any]) -> dict[str, str | int | float]:

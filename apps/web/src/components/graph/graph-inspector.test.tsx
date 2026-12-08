@@ -164,3 +164,28 @@ it("preserves short structured source text without requiring expansion", () => {
   expect(text.textContent).toBe(content);
   expect(text).toHaveClass("whitespace-pre-wrap");
 });
+
+it("shows Jira assignees while excluding credentials", () => {
+  render(<GraphInspector selection={{ kind: "node", key: "JiraIssue:jira/123" }} state={{ kind: "node", details: { ...nodeDetails, type: "JiraIssue", attributes: { assignee: "Alex Smith", access_token: "private-token" } } }} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByText("More details"));
+  expect(screen.getByText("Alex Smith")).toBeVisible();
+  expect(screen.queryByText("private-token")).not.toBeInTheDocument();
+});
+
+it.each([
+  { type: "AGENT_RELATIONSHIP", attributes: {}, inferred: true },
+  { type: "AGENT_RELATIONSHIP", attributes: { origin: "manual" }, inferred: false },
+  { type: "REFERENCES", attributes: { origin: "agent" }, inferred: true },
+  { type: "REFERENCES", attributes: {}, inferred: false },
+])("labels inferred relationships consistently: $type $attributes", ({ type, attributes, inferred }) => {
+  const details = { ...edgeDetails, type, attributes, origins: [] };
+  render(<GraphInspector selection={{ kind: "edge", edge: { source: "Author:1", target: "PullRequest:20", type } }} state={{ kind: "edge", details }} onClose={vi.fn()} />);
+  expect(screen.queryByText("Relationship · Auto-detected") !== null).toBe(inferred);
+  const disclosure = screen.queryByText("More details");
+  if (disclosure) fireEvent.click(disclosure);
+  if (inferred) {
+    expect(screen.getByText("Auto-detected · confidence is an estimate.")).toBeVisible();
+  } else {
+    expect(screen.queryByText("Auto-detected · confidence is an estimate.")).not.toBeInTheDocument();
+  }
+});

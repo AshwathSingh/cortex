@@ -4,6 +4,8 @@ import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
 import { JevAssessment, jevAssessment } from "@/components/graph/jev-assessment";
 
+import detailAttributeNames from "../../../../../backend/app/graph/detail-attributes.json";
+
 import type { GraphEdge, GraphEdgeDetails, GraphNode, GraphNodeDetails, GraphSelection } from "@/lib/api-types";
 
 export type InspectorState =
@@ -20,13 +22,13 @@ function readable(value: string): string {
   return value.replace(/([a-z])([A-Z])/g, "$1 $2").replaceAll("_", " ").toLowerCase();
 }
 
-// Keep in sync with the API's opt-in detail_attributes projection. Never render
-// arbitrary objects: nested metadata can contain private provider information.
-const DETAIL_ATTRIBUTE_NAMES = new Set([
-  "state", "status", "status_category", "priority", "issue_type", "format",
-  "section_count", "position", "created_at", "updated_at", "closed_at",
-  "merged_at", "uploaded_at", "origin", "relationship_type", "confidence",
-]);
+// Share the API's opt-in metadata policy; retain scalar filtering in the UI.
+const DETAIL_ATTRIBUTE_NAMES = new Set(detailAttributeNames);
+
+function isAgentRelationship(details: GraphNodeDetails | GraphEdgeDetails): boolean {
+  return "source" in details && (details.attributes.origin === "agent"
+    || (!details.attributes.origin && details.type === "AGENT_RELATIONSHIP"));
+}
 
 function displayAttributes(attributes: Record<string, unknown>) {
   return Object.entries(attributes).filter(([key, value]) => DETAIL_ATTRIBUTE_NAMES.has(key)
@@ -60,11 +62,11 @@ function ArtifactContent({ content, isEdge, isDocument }: { content: string | nu
 function MoreDetails({ details }: { details: GraphNodeDetails | GraphEdgeDetails }) {
   const attributes = displayAttributes(details.attributes);
   const origins = details.origins.filter((origin, index, all) => all.findIndex((item) => item.url === origin.url) === index);
-  if (!attributes.length && !origins.length) return null;
+  if (!attributes.length && !origins.length && !isAgentRelationship(details)) return null;
   return (
     <details className="mt-6 border-t border-border/25 pt-3">
       <summary className="min-h-8 cursor-pointer text-xs text-muted">More details</summary>
-      {details.attributes.origin === "agent" ? <p className="mt-2 text-xs text-muted">Auto-detected · confidence is an estimate.</p> : null}
+      {isAgentRelationship(details) ? <p className="mt-2 text-xs text-muted">Auto-detected · confidence is an estimate.</p> : null}
       <dl className="mt-3 space-y-2 text-xs">
         {attributes.map(([key, value]) => <div key={key} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3"><dt className="capitalize text-muted">{readable(key)}</dt><dd className="break-words text-foreground">{formatValue(key, value)}</dd></div>)}
       </dl>
@@ -78,7 +80,7 @@ function ConnectionRow({ connection: { node, edge, outgoing }, onNavigate }: { c
     <li className="flex items-start gap-3 border-b border-border/20 py-3 last:border-0">
       <div className="min-w-0 flex-1">
         <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: node.key })} className="min-h-8 w-full break-words text-left text-sm font-medium hover:text-accent">{node.title}</button>
-        <p className="mt-0.5 text-xs text-muted">{outgoing ? "→" : "←"} {readable(edge.relationship_type || edge.type)}{edge.origin === "agent" || edge.type === "AGENT_RELATIONSHIP" ? " · Auto-detected" : ""}</p>
+        <p className="mt-0.5 text-xs text-muted">{outgoing ? "→" : "←"} {readable(edge.relationship_type || edge.type)}{edge.origin === "agent" || (!edge.origin && edge.type === "AGENT_RELATIONSHIP") ? " · Auto-detected" : ""}</p>
       </div>
       <button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "edge", edge })} aria-label={`View relationship evidence for ${node.title}`} className="min-h-8 shrink-0 text-xs text-muted hover:text-foreground">Evidence</button>
     </li>
@@ -100,7 +102,7 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
   const id = useId();
   const details = state.kind === "node" || state.kind === "edge" ? state.details : null;
   const isEdge = selection.kind === "edge";
-  const assessment = state.kind === "edge" && (state.details.attributes.origin === "agent" || (!state.details.attributes.origin && state.details.type === "AGENT_RELATIONSHIP"))
+  const assessment = state.kind === "edge" && isAgentRelationship(state.details)
     ? jevAssessment(state.details.content, state.details.attributes.confidence)
     : null;
   const status = details?.attributes.state ?? details?.attributes.status;
@@ -117,7 +119,7 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
     <aside aria-label={`${isEdge ? "Connection" : "Node"} details`} className="min-w-0 p-1">
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs capitalize text-muted">{details ? isEdge ? "Relationship" : readable(details.type) : isEdge ? "Connection" : "Artifact"}{typeof status === "string" ? ` · ${readable(status)}` : ""}{details?.attributes.origin === "agent" ? " · Auto-detected" : ""}</p>
+          <p className="text-xs capitalize text-muted">{details ? isEdge ? "Relationship" : readable(details.type) : isEdge ? "Connection" : "Artifact"}{typeof status === "string" ? ` · ${readable(status)}` : ""}{details && isAgentRelationship(details) ? " · Auto-detected" : ""}</p>
           <h2 className="mt-2 break-words text-base font-semibold leading-snug">{state.kind === "loading" ? "Loading details…" : heading ?? "Details unavailable"}</h2>
           {original ? <a href={original.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-8 items-center text-xs text-muted hover:text-foreground">Open original <span aria-hidden="true" className="ml-1">↗</span></a> : null}
         </div>

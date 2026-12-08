@@ -1,0 +1,19 @@
+[
+  "state",
+  "status",
+  "status_category",
+  "priority",
+  "issue_type",
+  "assignee",
+  "format",
+  "section_count",
+  "position",
+  "created_at",
+  "updated_at",
+  "closed_at",
+  "merged_at",
+  "uploaded_at",
+  "origin",
+  "relationship_type",
+  "confidence"
+]

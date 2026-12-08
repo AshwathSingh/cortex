@@ -264,7 +264,7 @@ PRIVATE_METADATA = {
     "connection_id": "private-connection", "source_ref": "private-provider-ref",
     "api_key": "private-api-key", "access_token": "private-token",
     "email": "private@example.test", "content_hash": "private-content-hash",
-    "analysis_hash": "private-analysis-hash", "assignee": "Private Person",
+    "analysis_hash": "private-analysis-hash",
     "new_provider_field": "private-future-field", "nested": {"secret": "private-nested-secret"},
 }
 
@@ -306,5 +306,21 @@ def test_edge_detail_api_filters_relationship_and_endpoint_metadata(api_db):
     assert body["source"]["attributes"] == {}
     assert body["target"]["attributes"] == {"state": "open"}
     assert body["content"] == "Shared specification."
+    assert "private-" not in response.text
+    assert "private@example.test" not in response.text
+
+
+def test_jira_assignee_is_available_in_node_details(api_db):
+    client, sessions = api_db
+    app.dependency_overrides[get_neo4j] = lambda: Driver({
+        "labels": ["JiraIssue"],
+        "props": {"id": "jira/123", "title": "Fix login", "assignee": "Alex Smith",
+                  "email": "private@example.test", "access_token": "private-token"},
+        "connected": [],
+    })
+    sign_in_with_role(client, sessions, TEST_WORKSPACE_ID, Role.VIEWER)
+    response = client.get(f"/api/workspaces/{TEST_WORKSPACE_ID}/graph/nodes/JiraIssue/jira%2F123")
+    assert response.status_code == 200
+    assert response.json()["attributes"] == {"assignee": "Alex Smith"}
     assert "private-" not in response.text
     assert "private@example.test" not in response.text
