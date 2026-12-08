@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { GraphInspector } from "@/components/graph/graph-inspector";
 import { GraphComments } from "@/components/graph/graph-comments";
 import type { GraphComment } from "@/lib/api-types";
 import type { CommentTargetRef } from "@/lib/graph-comment-target";
@@ -345,4 +346,35 @@ describe("authentication", () => {
 
     await waitFor(() => expect(replace).toHaveBeenCalledWith("/login"));
   });
+});
+
+
+it("only loads and marks discussion read when its tab is visible, preserving drafts", async () => {
+  const fetchFn = mockApi({ thread: [comment()] });
+  render(<GraphInspector selection={{ kind: "node", key: NODE.target_key }} state={{ kind: "error", message: "Unavailable" }} onClose={vi.fn()}>
+    {(active) => <GraphComments workspaceId={WORKSPACE_ID} target={NODE} currentUserId={ME} onActivityChange={vi.fn()} active={active} />}
+  </GraphInspector>);
+  expect(fetchFn).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("tab", { name: "Discussion" }));
+  await screen.findByText("This looks wrong to me.");
+  await waitFor(() => expect(fetchFn.mock.calls.some(([url]) => String(url).endsWith("/seen"))).toBe(true));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Keep this draft" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
+  const callsWhileHidden = fetchFn.mock.calls.length;
+  await act(async () => { await Promise.resolve(); });
+  expect(fetchFn).toHaveBeenCalledTimes(callsWhileHidden);
+  fireEvent.click(screen.getByRole("tab", { name: "Discussion" }));
+  expect(screen.getByRole("textbox")).toHaveValue("Keep this draft");
+  await screen.findByText("This looks wrong to me.");
+});
+
+it("does not mark a delayed thread read after Discussion is hidden", async () => {
+  let resolveThread!: (response: Response) => void;
+  const fetchFn = vi.fn(() => new Promise<Response>((resolve) => { resolveThread = resolve; }));
+  vi.stubGlobal("fetch", fetchFn);
+  const props = { workspaceId: WORKSPACE_ID, target: NODE, currentUserId: ME, onActivityChange: vi.fn() };
+  const { rerender } = render(<GraphComments {...props} active />);
+  rerender(<GraphComments {...props} active={false} />);
+  await act(async () => { resolveThread(jsonResponse([comment()])); });
+  expect(fetchFn).toHaveBeenCalledTimes(1);
 });

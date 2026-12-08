@@ -14,8 +14,10 @@ write disagreed on the canonical form of a UUID, filtering would silently return
 nothing. Do not reimplement it here.
 """
 
+import json
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from neo4j import Driver
@@ -490,11 +492,28 @@ def _origin(
     return origin
 
 
+# Presentation metadata is opt-in. IDs remain in the typed navigation fields;
+# credentials, hashes, provider references and new properties never flow through
+# the generic attributes dictionary to the inspector.
+DETAIL_ATTRIBUTE_NAMES = frozenset(
+    json.loads(Path(__file__).with_name("detail-attributes.json").read_text())
+)
+
+
+def detail_attributes(props: dict[str, Any]) -> dict[str, str | int | float]:
+    return {
+        key: value for key, value in props.items()
+        if key in DETAIL_ATTRIBUTE_NAMES
+        and type(value) in (str, int, float)
+        and value != ""
+    }
+
+
 def _details_payload(
     labels: list[str], props: dict[str, Any], connected=()
 ) -> dict[str, Any]:
     label = _primary_label(labels)
-    attributes = {key: value for key, value in props.items() if key != "workspace_id"}
+    attributes = detail_attributes(props)
     origins = []
     own_origin = _origin(labels, props)
     if own_origin:
@@ -624,7 +643,7 @@ def fetch_edge_details(
         "content": content,
         "source": source,
         "target": target,
-        "attributes": relation_props,
+        "attributes": detail_attributes(relation_props),
         "origins": source["origins"] + target["origins"],
     }
 

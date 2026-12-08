@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { JevAssessment, jevAssessment } from "@/components/graph/jev-assessment";
 import { FilterSelect } from "@/components/ui/filter-select";
 import { routes } from "@/lib/routes";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -99,6 +100,7 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose, o
     && `${item.source.title} ${item.target.title} ${label(item.relationship_type)}`.toLocaleLowerCase().includes(query));
   const selected = visible.find((item) => item.id === selectedId) ?? visible[0];
   useEffect(() => { onPreviewChange?.(selected ?? null); }, [selected, onPreviewChange]);
+  const assessment = selected ? jevAssessment(selected.evidence, selected.confidence) : null;
   const index = selected ? visible.indexOf(selected) : -1;
   const types = Array.from(new Set([...(items ?? []).map((item) => item.relationship_type), ...(type !== "all" ? [type] : [])])).sort();
 
@@ -202,7 +204,7 @@ function SuggestionReview({ workspaceId, canEdit, version, onChanged, onClose, o
         </div>
         <details key={selected.id} className="mt-6 border-t border-border/25 pt-3 text-xs text-muted">
           <summary className="cursor-pointer py-2 text-subtle hover:text-foreground"><h3 className="inline text-xs font-medium">Agent rationale</h3><span className="ml-2">· {Math.round(selected.confidence * 100)}% agent score</span></summary>
-          <p className="mt-2 whitespace-pre-wrap break-words leading-6">{selected.evidence || "No explanation was provided for this suggestion."}</p>
+          {assessment ? <JevAssessment assessment={assessment} compact /> : <p className="mt-2 whitespace-pre-wrap break-words leading-6">{selected.evidence || "No explanation was provided for this suggestion."}</p>}
           <p className="mt-2 text-[11px] leading-5 text-subtle">An estimate, not verification. Check the source text before deciding.</p>
         </details>
       </section>

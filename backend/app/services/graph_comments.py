@@ -29,7 +29,7 @@ from datetime import datetime, timezone
 from sqlalchemy import Integer, case, func, select
 from sqlalchemy.orm import Session
 
-from app.graph.queries import GRAPH_LABELS
+from app.graph.queries import parse_graph_target_key
 from app.models import (
     MAX_COMMENT_LENGTH,
     MAX_TARGET_KEY_LENGTH,
@@ -81,14 +81,6 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _is_node_key(key: str) -> bool:
-    label, separator, raw_id = key.partition(":")
-    if not separator or label not in GRAPH_LABELS or not raw_id:
-        return False
-    # Matches app.graph.queries._parse_node_key: ids in this graph are GitHub
-    # integers, and the node-details route will not resolve anything else.
-    return raw_id.lstrip("-").isdigit()
-
 
 def parse_target(kind: str, key: str) -> Target:
     """Validate a target kind and key, or raise ``InvalidTarget``."""
@@ -101,17 +93,12 @@ def parse_target(kind: str, key: str) -> Target:
     if not key or len(key) > MAX_TARGET_KEY_LENGTH:
         raise InvalidTarget("Target key is missing or too long")
 
-    if target_kind is CommentTarget.NODE:
-        if not _is_node_key(key):
-            raise InvalidTarget(f"Not a graph node key: {key!r}")
-        return Target(target_kind, key)
-
-    source, separator, rest = key.partition("|")
-    edge_type, separator_two, target = rest.partition("|")
-    if not (separator and separator_two and edge_type):
-        raise InvalidTarget(f"Not a graph edge key: {key!r}")
-    if not (_is_node_key(source) and _is_node_key(target)):
-        raise InvalidTarget(f"Not a graph edge key: {key!r}")
+    try:
+        _, edge_type, _ = parse_graph_target_key(key)
+    except ValueError as exc:
+        raise InvalidTarget(f"Not a graph {target_kind.value} key: {key!r}") from exc
+    if (target_kind is CommentTarget.EDGE) != (edge_type is not None):
+        raise InvalidTarget(f"Not a graph {target_kind.value} key: {key!r}")
     return Target(target_kind, key)
 
 

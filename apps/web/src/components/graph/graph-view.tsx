@@ -124,6 +124,7 @@ export function GraphView({
   const { summary: connectionSummary, tick: connectionTick, refresh: refreshConnections } =
     useConnectionActivity(workspaceId, reloadToken);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  const inspectorPanel = useRef<HTMLDivElement>(null);
   const [previewSuggestion, setPreviewSuggestion] = useState<ConnectionSuggestion | null>(null);
   const [showAgentLinks, setShowAgentLinks] = useState(false);
   const suggestionTrigger = useRef<HTMLButtonElement>(null);
@@ -706,6 +707,7 @@ export function GraphView({
                 </div>
               ) : null}
               <GraphCanvas
+                selection={selection}
                 nodes={previewNodes}
                 edges={visibleEdges}
                 hideAgentEdges={hideAgentEdges}
@@ -758,7 +760,7 @@ export function GraphView({
           </div>
         ) : null}
         {selection ? (
-          <div className="absolute inset-x-0 bottom-0 z-10 max-h-[60%] overflow-y-auto border-t border-[var(--cortex-graph-divider)] bg-background p-4 md:static md:max-h-none md:w-[22rem] md:max-w-[40vw] md:shrink-0 md:border-l md:border-t-0">
+          <div ref={inspectorPanel} tabIndex={-1} className="absolute inset-x-0 bottom-0 z-10 max-h-[60%] overflow-y-auto border-t border-[var(--cortex-graph-divider)] bg-background p-4 md:static md:max-h-none md:w-[22rem] md:max-w-[40vw] md:shrink-0 md:border-l md:border-t-0">
             <GraphInspector
               selection={selection}
               state={inspectorState}
@@ -768,9 +770,23 @@ export function GraphView({
               }}
               onDelete={() => void removeSelectedEdge()}
               canEdit={canEdit}
+              onNavigate={(next) => {
+                void handleCanvasSelection(next);
+                inspectorPanel.current?.scrollTo?.({ top: 0 });
+                inspectorPanel.current?.focus();
+              }}
+              connectionsTruncated={Boolean(graph?.truncated || searchTerm || selectedTypes.length !== ALL_NODE_TYPES.length)}
+              connections={selection.kind === "node" ? visibleEdges
+                .filter((edge) => (edge.source === selection.key || edge.target === selection.key))
+                .flatMap((edge) => {
+                  const outgoing = edge.source === selection.key;
+                  const node = visibleNodes.find((item) => item.key === (outgoing ? edge.target : edge.source));
+                  return node ? [{ node, edge, outgoing }] : [];
+                }) : []}
             >
-              {commentTarget ? (
+              {(discussionActive) => commentTarget ? (
                 <GraphComments
+                  active={discussionActive}
                   // Keyed on the target, so selecting a different node starts a
                   // clean thread instead of carrying the last draft across.
                   key={activityKey(commentTarget)}

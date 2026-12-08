@@ -43,6 +43,7 @@ export function GraphComments({
   target,
   currentUserId,
   onActivityChange,
+  active = true,
 }: {
   workspaceId: string;
   target: CommentTargetRef;
@@ -50,6 +51,8 @@ export function GraphComments({
   currentUserId: string | null;
   /** Called after a post, a delete, or a read, so the canvas badges catch up. */
   onActivityChange: () => void;
+  /** Hidden discussions retain drafts without fetching or marking comments read. */
+  active?: boolean;
 }) {
   const router = useRouter();
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -75,6 +78,7 @@ export function GraphComments({
    * existing list on screen rather than blanking it.
    */
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
 
     async function load() {
@@ -87,6 +91,7 @@ export function GraphComments({
           `/api/workspaces/${workspaceId}/graph/comments?${params.toString()}`,
           { signal: controller.signal },
         );
+        if (controller.signal.aborted) return;
         setState({ kind: "ready", comments });
 
         // Reading is what clears the mark. Fire and forget: a failed mark means
@@ -95,6 +100,7 @@ export function GraphComments({
         if (comments.length > 0) {
           void apiRequest(`/api/workspaces/${workspaceId}/graph/comments/seen`, {
             method: "POST",
+            signal: controller.signal,
             body: JSON.stringify({ target_kind: targetKind, target_key: targetKey }),
           })
             .then(() => activityRef.current())
@@ -118,7 +124,7 @@ export function GraphComments({
 
     void load();
     return () => controller.abort();
-  }, [router, targetKey, targetKind, version, workspaceId]);
+  }, [active, router, targetKey, targetKind, version, workspaceId]);
 
   async function send() {
     const body = draft.trim();

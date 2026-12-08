@@ -33,12 +33,13 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from neo4j import Driver
 from neo4j.exceptions import DriverError, Neo4jError
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
 from app.db.neo4j_driver import get_driver
 from app.models import DataSource
+from app.services.source_failures import FailureCategory
 from app.services.workspaces import lock_active_workspace
 from app.services.source_removal import SourceChanged, ingestion_fence, check_ingestion_fence
 from app.permissions import Permission
@@ -118,6 +119,17 @@ async def upload_document(
 
     if not lock_active_workspace(session, workspace_id):
         raise HTTPException(status_code=409, detail="This workspace is being deleted.")
+    # Graph document IDs are case-insensitive. Resolve the same relational row
+    # as well, so a reupload cannot leave an older failure visible in Sources.
+    stored_filename = session.scalar(
+        select(DataSource.external_ref).where(
+            DataSource.workspace_id == workspace_id,
+            DataSource.kind == UPLOAD_KIND,
+            func.lower(DataSource.external_ref) == filename.lower(),
+        ).order_by(DataSource.external_ref).limit(1)
+    )
+    filename = stored_filename or filename
+
     try:
         revision = ingestion_fence(session, workspace_id, UPLOAD_KIND, filename)
     except SourceChanged as error:
@@ -171,6 +183,7 @@ async def upload_document(
             filename,
             UnreadableDocument("Graph database unavailable"),
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            category=FailureCategory.GRAPH,
         )
 
     record_sync_success(
@@ -180,6 +193,15 @@ async def upload_document(
         user_id=user.id,
         kind=UPLOAD_KIND,
     )
+    # Earlier versions recorded case variants as separate source rows even
+    # though they shared one graph document. A successful replacement supersedes
+    # those stale attempts; keep only the row used by this upload.
+    session.execute(delete(DataSource).where(
+        DataSource.workspace_id == workspace_id,
+        DataSource.kind == UPLOAD_KIND,
+        func.lower(DataSource.external_ref) == filename.lower(),
+        DataSource.external_ref != filename,
+    ))
     session.commit()
 
     return UploadResponse(
@@ -217,6 +239,7 @@ def _rejected(
     rejection: Exception,
     *,
     status_code: int | None = None,
+    category: FailureCategory = FailureCategory.UNKNOWN,
 ) -> HTTPException:
     """Record the failure, commit it, and return the error to raise.
 
@@ -237,6 +260,7 @@ def _rejected(
         external_ref=filename,
         error=detail,
         kind=UPLOAD_KIND,
+        category=category,
     )
     # The display name is set on the attempt, but a rejection can land before
     # one was recorded (an oversized file is refused on read).

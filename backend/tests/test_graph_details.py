@@ -256,3 +256,71 @@ def test_owner_can_delete_relationship(api_db):
         "target_id": 20,
         "edge_type": "MANUAL_RELATIONSHIP",
     }
+
+
+PRIVATE_METADATA = {
+    "workspace_id": TEST_WORKSPACE_ID,
+    "id": "11111111-2222-4333-8444-555555555555",
+    "connection_id": "private-connection", "source_ref": "private-provider-ref",
+    "api_key": "private-api-key", "access_token": "private-token",
+    "email": "private@example.test", "content_hash": "private-content-hash",
+    "analysis_hash": "private-analysis-hash",
+    "new_provider_field": "private-future-field", "nested": {"secret": "private-nested-secret"},
+}
+
+
+def test_node_detail_api_only_returns_approved_scalar_metadata(api_db):
+    client, sessions = api_db
+    props = {**PULL_REQUEST["props"], **PRIVATE_METADATA, "id": 20,
+             "priority": {"token": "private-nested-priority"}, "section_count": 3}
+    app.dependency_overrides[get_neo4j] = lambda: Driver({
+        "labels": ["PullRequest"], "props": props, "connected": [],
+    })
+    sign_in_with_role(client, sessions, TEST_WORKSPACE_ID, Role.VIEWER)
+    response = client.get(f"/api/workspaces/{TEST_WORKSPACE_ID}/graph/nodes/PullRequest/20")
+    assert response.status_code == 200
+    assert response.json()["attributes"] == {"state": "open", "section_count": 3}
+    assert response.json()["key"] == "PullRequest:20"
+    assert response.json()["content"] == "The full body"
+    for value in PRIVATE_METADATA.values():
+        if isinstance(value, str) and value != TEST_WORKSPACE_ID:
+            assert value not in response.text
+
+
+def test_edge_detail_api_filters_relationship_and_endpoint_metadata(api_db):
+    client, sessions = api_db
+    app.dependency_overrides[get_neo4j] = lambda: Driver({
+        "source_labels": AUTHOR["labels"], "source_props": {**PRIVATE_METADATA, **AUTHOR["props"]},
+        "target_labels": PULL_REQUEST["labels"], "target_props": {**PRIVATE_METADATA, **PULL_REQUEST["props"]},
+        "type": "AGENT_RELATIONSHIP",
+        "props": {**PRIVATE_METADATA, "origin": "agent", "confidence": 0.9,
+                  "relationship_type": "REFERENCES", "evidence": "Shared specification."},
+    })
+    sign_in_with_role(client, sessions, TEST_WORKSPACE_ID, Role.VIEWER)
+    response = client.get(f"/api/workspaces/{TEST_WORKSPACE_ID}/graph/edges", params={
+        "source_key": "Author:1", "target_key": "PullRequest:20", "edge_type": "AGENT_RELATIONSHIP",
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["attributes"] == {"origin": "agent", "confidence": 0.9, "relationship_type": "REFERENCES"}
+    assert body["source"]["attributes"] == {}
+    assert body["target"]["attributes"] == {"state": "open"}
+    assert body["content"] == "Shared specification."
+    assert "private-" not in response.text
+    assert "private@example.test" not in response.text
+
+
+def test_jira_assignee_is_available_in_node_details(api_db):
+    client, sessions = api_db
+    app.dependency_overrides[get_neo4j] = lambda: Driver({
+        "labels": ["JiraIssue"],
+        "props": {"id": "jira/123", "title": "Fix login", "assignee": "Alex Smith",
+                  "email": "private@example.test", "access_token": "private-token"},
+        "connected": [],
+    })
+    sign_in_with_role(client, sessions, TEST_WORKSPACE_ID, Role.VIEWER)
+    response = client.get(f"/api/workspaces/{TEST_WORKSPACE_ID}/graph/nodes/JiraIssue/jira%2F123")
+    assert response.status_code == 200
+    assert response.json()["attributes"] == {"assignee": "Alex Smith"}
+    assert "private-" not in response.text
+    assert "private@example.test" not in response.text

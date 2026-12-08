@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { DocumentUpload } from "@/components/uploads/document-upload";
 import { Button, buttonClassName } from "@/components/ui/button";
 import { FeedbackAlert } from "@/components/ui/feedback-alert";
 import { ApiError, apiRequest } from "@/lib/api";
@@ -95,14 +96,17 @@ function FailureRow({
   onFixed,
   disabled,
   onBusyChange,
+  canEdit,
 }: {
   workspaceId: string;
   failure: SourceFailure;
   onFixed: () => void;
   disabled: boolean;
   onBusyChange: (repo: string | null) => void;
+  canEdit: boolean;
 }) {
   const router = useRouter();
+  const [showUpload, setShowUpload] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -154,7 +158,7 @@ function FailureRow({
             <span className="rounded-md border border-red-400/25 bg-red-400/10 px-2 py-1 font-mono text-[0.625rem] font-semibold uppercase tracking-[0.1em] text-red-300">
               {failure.label}
             </span>
-            <a
+            {failure.kind === "github" ? <a
               href={githubUrl(failure.repo)}
               target="_blank"
               rel="noreferrer"
@@ -162,7 +166,7 @@ function FailureRow({
             >
               {failure.repo}
               <span className="sr-only"> (opens on GitHub)</span>
-            </a>
+            </a> : <span className="break-words font-medium text-foreground">{failure.repo}</span>}
           </div>
 
           {failure.message ? (
@@ -171,7 +175,7 @@ function FailureRow({
             </p>
           ) : null}
           <p className="mt-1.5 max-w-prose text-sm leading-6 text-muted">
-            {failure.advice}
+            {failure.kind === "upload" ? failure.category === "GRAPH" ? "Cortex could not store this upload. Retry when storage is available." : "Choose the original file to retry this upload." : failure.advice}
           </p>
 
           {/*
@@ -200,8 +204,13 @@ function FailureRow({
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {canEdit && failure.kind === "upload" ? (
+            <Button type="button" size="small" variant="muted" onClick={() => setShowUpload((shown) => !shown)} aria-expanded={showUpload}>
+              {showUpload ? "Cancel reupload" : "Reupload document"}
+            </Button>
+          ) : null}
           {/* AC2: an authorization failure offers the sign-in flow. */}
-          {failure.needs_reauth ? (
+          {canEdit && failure.kind === "github" && failure.needs_reauth ? (
             <a
               href={GITHUB_SIGN_IN}
               className={buttonClassName({ size: "small", variant: "primary" })}
@@ -209,7 +218,7 @@ function FailureRow({
               Reconnect GitHub
             </a>
           ) : null}
-          {failure.can_retry ? (
+          {canEdit && failure.kind === "github" && failure.can_retry ? (
             <Button
               type="button"
               size="small"
@@ -223,6 +232,7 @@ function FailureRow({
           ) : null}
         </div>
       </div>
+      {showUpload && canEdit ? <DocumentUpload workspaceId={workspaceId} expectedFilename={failure.repo} onUploaded={onFixed} /> : null}
       <FeedbackAlert message={error} />
     </li>
   );
@@ -233,11 +243,13 @@ export function SourceFailureList({
   workspaceId,
   failures,
   onChanged,
+  canEdit = true,
 }: {
   workspaceId: string;
   failures: SourceFailure[];
   /** Called after a retry, so the source list reloads alongside. */
   onChanged: () => void;
+  canEdit?: boolean;
 }) {
   // One ingestion at a time: it is heavy and shares the workspace's GitHub rate
   // limit, so a retry anywhere disables every other retry.
@@ -272,6 +284,7 @@ export function SourceFailureList({
             onFixed={onChanged}
             disabled={busyRepo !== null && busyRepo !== failure.repo}
             onBusyChange={setBusyRepo}
+            canEdit={canEdit}
           />
         ))}
       </ul>

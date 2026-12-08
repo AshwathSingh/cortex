@@ -357,6 +357,7 @@ export function SourceInventory({ workspaceId }: { workspaceId: string }) {
         <SourceFailureList
           workspaceId={workspaceId}
           failures={failures}
+          canEdit={canAddSources}
           onChanged={() => {
             setRequestVersion((version) => version + 1);
             refreshFailures();
