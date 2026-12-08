@@ -784,8 +784,9 @@ export function GraphView({
                   return node ? [{ node, edge, outgoing }] : [];
                 }) : []}
             >
-              {commentTarget ? (
+              {(discussionActive) => commentTarget ? (
                 <GraphComments
+                  active={discussionActive}
                   // Keyed on the target, so selecting a different node starts a
                   // clean thread instead of carrying the last draft across.
                   key={activityKey(commentTarget)}

@@ -49,8 +49,8 @@ function ArtifactContent({ content, isEdge, isDocument }: { content: string | nu
   return (
     <section aria-label={isEdge ? "Evidence" : "Description"}>
       {isEdge ? <h3 className="mb-2 text-xs font-medium text-muted">Evidence</h3> : null}
-      <p className={`break-words text-sm leading-6 text-foreground ${expanded ? "whitespace-pre-wrap" : ""}`}>
-        {expanded ? content : long ? `${compact.slice(0, cutoff > 0 ? cutoff : 320)}…` : compact}
+      <p className={`break-words text-sm leading-6 text-foreground ${expanded || !long ? "whitespace-pre-wrap" : ""}`}>
+        {expanded ? content : long ? `${compact.slice(0, cutoff > 0 ? cutoff : 320)}…` : content}
       </p>
       {long ? <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="mt-2 min-h-8 text-xs font-medium text-muted hover:text-foreground">{expanded ? "Show less" : "Read full content"}</button> : null}
     </section>
@@ -89,7 +89,7 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
   selection: Exclude<GraphSelection, null>;
   state: InspectorState;
   onClose: () => void;
-  children?: ReactNode;
+  children?: ReactNode | ((discussionActive: boolean) => ReactNode);
   onDelete?: () => void;
   canEdit?: boolean;
   connections?: Connection[];
@@ -148,7 +148,7 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
         {connectionsTruncated ? <p className="py-2 text-xs text-muted">Showing connections in the loaded graph.</p> : null}
         {connections.length ? <ul>{connections.map((connection, index) => <ConnectionRow key={index} connection={connection} onNavigate={onNavigate} />)}</ul> : <p className="py-3 text-sm text-muted">No connections in this view.</p>}
       </div> : null}
-      {children ? <div role="tabpanel" id={`${id}-discussion-panel`} aria-labelledby={`${id}-discussion`} hidden={tab !== "discussion"}>{children}</div> : null}
+      {children ? <div role="tabpanel" id={`${id}-discussion-panel`} aria-labelledby={`${id}-discussion`} hidden={tab !== "discussion"}>{typeof children === "function" ? children(tab === "discussion") : children}</div> : null}
     </aside>
   );
 }

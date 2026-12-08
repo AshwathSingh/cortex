@@ -155,3 +155,12 @@ it("only renders approved scalar metadata, even after More details is expanded",
   }
   expect(container.textContent).not.toContain("private-nested");
 });
+
+
+it("preserves short structured source text without requiring expansion", () => {
+  const content = "# Deployment\nif ready:\n    deploy()\nrollback()";
+  render(<GraphInspector selection={{ kind: "node", key: nodeDetails.key }} state={{ kind: "node", details: { ...nodeDetails, content } }} onClose={vi.fn()} />);
+  const text = screen.getByRole("region", { name: "Description" }).querySelector("p")!;
+  expect(text.textContent).toBe(content);
+  expect(text).toHaveClass("whitespace-pre-wrap");
+});
