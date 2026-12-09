@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from app.api import (
     assistant,
     auth,
+    dashboard,
     flags,
     graph,
     connections,
@@ -65,6 +66,7 @@ app.include_router(members.router)
 # /{workspace_id}/graph and /{workspace_id}/connections must not be shadowed by
 # /{workspace_id}.
 app.include_router(graph.router)
+app.include_router(dashboard.router)
 app.include_router(flags.router)
 app.include_router(sources.router)
 app.include_router(uploads.router)

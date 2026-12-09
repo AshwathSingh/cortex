@@ -7,6 +7,7 @@ import {
   useState,
   type MouseEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
 
 import type {
@@ -138,6 +139,8 @@ type GraphCanvasProps = {
    * never rebuild the simulation (see P-14.1).
    */
   commentActivity?: readonly CommentActivity[];
+  /** Exposes the rendered viewport to the export control. */
+  canvasRef?: RefObject<HTMLCanvasElement | null>;
 };
 
 type HitNode = { key: string; x: number; y: number; radius: number };
@@ -380,9 +383,14 @@ export function GraphCanvas({
   height = 560,
   onSelectionChange,
   commentActivity,
+  canvasRef: exportCanvasRef,
   selection = null,
 }: GraphCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const attachCanvas = useCallback((canvas: HTMLCanvasElement | null) => {
+    canvasRef.current = canvas;
+    if (exportCanvasRef) exportCanvasRef.current = canvas;
+  }, [exportCanvasRef]);
   const frameRef = useRef<number | null>(null);
   const hitNodesRef = useRef<HitNode[]>([]);
   const hitEdgesRef = useRef<HitEdge[]>([]);
@@ -1011,7 +1019,7 @@ export function GraphCanvas({
         <button type="button" onClick={focusPreview} className="min-h-9 rounded-md px-2 text-accent-bright hover:bg-surface/50">Focus pair</button>
       </div> : null}
       <canvas
-        ref={canvasRef}
+        ref={attachCanvas}
         role="img"
         aria-label={`Knowledge graph: ${nodes.length} nodes, ${edges.filter((edge) => !hideAgentEdges || (edge.origin !== "agent" && edge.type !== "AGENT_RELATIONSHIP")).length} connections${connectionPreview ? ", one suggested connection preview" : ""}`}
         aria-describedby="graph-interaction-help"

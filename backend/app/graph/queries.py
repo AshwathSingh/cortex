@@ -101,6 +101,20 @@ ORDER BY head(labels(a)), a.id, head(labels(b)), b.id, type(r)
 LIMIT $limit
 """
 
+GRAPH_COUNTS_QUERY = f"""
+MATCH (n)
+WHERE ({_label_predicate('n')}) AND n.workspace_id = $workspace_id
+WITH count(n) AS total_nodes
+CALL {{
+  MATCH (a)-[r]->(b)
+  WHERE ({_label_predicate('a')}) AND ({_label_predicate('b')})
+    AND a.workspace_id = $workspace_id AND b.workspace_id = $workspace_id
+    AND {active_edge('r')}
+  RETURN count(r) AS total_edges
+}}
+RETURN total_nodes, total_edges
+"""
+
 NODE_DETAILS_QUERY = f"""
 MATCH (n)
 WHERE ({_label_predicate("n")})
@@ -439,6 +453,24 @@ def fetch_graph_in_transaction(tx, workspace_id: str | uuid.UUID) -> GraphPayloa
                 "created_at": record.get("created_at"),
             })
     return GraphPayload(workspace_id=workspace, nodes=nodes, edges=edges)
+
+
+def fetch_graph_counts(
+    driver: Driver, workspace_id: str | uuid.UUID
+) -> dict[str, int]:
+    """Read exact graph totals without materialising every node or edge."""
+    workspace = normalise_workspace_id(workspace_id)
+
+    def work(tx):
+        return tx.run(GRAPH_COUNTS_QUERY, workspace_id=workspace).single()
+
+    with driver.session() as session:
+        record = session.execute_read(work)
+
+    return {
+        "total_nodes": int(record["total_nodes"]),
+        "total_edges": int(record["total_edges"]),
+    }
 
 
 def fetch_source_summaries(
