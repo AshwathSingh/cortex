@@ -438,7 +438,7 @@ export function GraphView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-          <GraphTimeline workspaceId={workspaceId} onGraphChange={handleHistoricalGraphChange} />
+      <GraphTimeline workspaceId={workspaceId} onGraphChange={handleHistoricalGraphChange} />
       {displayGraph && !isWorkspaceEmpty ? (
         <div
           className="border-b border-[var(--cortex-graph-divider)] bg-background/30 px-6 py-3"
