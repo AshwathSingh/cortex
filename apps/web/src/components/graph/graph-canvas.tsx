@@ -113,6 +113,12 @@ const EDGE_HIT_SLACK = 8;
 const BADGE_RADIUS = 4.4;
 const BADGE_UNSEEN_RADIUS = 5.4;
 const BADGE_HALO_WIDTH = 2;
+/**
+ * T-31.1: the warning on a flagged node. A triangle with a stroke for the "!"
+ * rather than a dot, so it reads apart from the comment badge in greyscale too,
+ * and it sits up and to the *left* of the rim where the comment badge never goes.
+ */
+const FLAG_SIZE = 6.5;
 const NO_HIGHLIGHTS: string[] = [];
 
 type Box = { x1: number; y1: number; x2: number; y2: number };
@@ -139,6 +145,11 @@ type GraphCanvasProps = {
    * never rebuild the simulation (see P-14.1).
    */
   commentActivity?: readonly CommentActivity[];
+  /**
+   * T-31.1: nodes carrying a flag awaiting review, by node key. Like the
+   * comment badges, a change repaints and never rebuilds the layout.
+   */
+  flagMarkers?: ReadonlyMap<string, unknown>;
   /** Exposes the rendered viewport to the export control. */
   canvasRef?: RefObject<HTMLCanvasElement | null>;
 };
@@ -383,6 +394,7 @@ export function GraphCanvas({
   height = 560,
   onSelectionChange,
   commentActivity,
+  flagMarkers,
   canvasRef: exportCanvasRef,
   selection = null,
 }: GraphCanvasProps) {
@@ -401,6 +413,7 @@ export function GraphCanvas({
   const didDragRef = useRef(false);
   const presentationRef = useRef({ hideAgentEdges, connectionPreview });
   const activityRef = useRef<Map<string, CommentActivity>>(new Map());
+  const flagRef = useRef<ReadonlyMap<string, unknown>>(new Map());
   const hoveredSelectionRef = useRef<GraphSelection>(null);
   const selectedRef = useRef<GraphSelection>(selection);
   const [zoomPercent, setZoomPercent] = useState(100);
@@ -427,6 +440,11 @@ export function GraphCanvas({
     activityRef.current = activityIndex(commentActivity ?? []);
     redrawRef.current?.();
   }, [commentActivity]);
+
+  useEffect(() => {
+    flagRef.current = flagMarkers ?? new Map();
+    redrawRef.current?.();
+  }, [flagMarkers]);
 
   useEffect(() => {
     const maybeCanvas = canvasRef.current;
@@ -549,6 +567,7 @@ export function GraphCanvas({
       );
       const badgeColour = cssValue(styles, "--cortex-graph-comment", "#c9a2ff");
       const badgeHalo = cssValue(styles, "--cortex-graph-badge-halo", "#070a0f");
+      const flagColour = cssValue(styles, "--cortex-graph-flag", "#f0b45a");
       const labelColour = cssValue(styles, "--cortex-graph-label", "#c7cedd");
       const dimLabelColour = cssValue(
         styles,
@@ -764,6 +783,40 @@ export function GraphCanvas({
             // Up and to the right of the rim, where a label never goes.
             const offset = placed.radius * 0.72;
             badge(placed.x + offset, placed.y - offset, entry.unseen > 0);
+          }
+        }
+
+        // T-31.1: warning triangles on flagged nodes, above every node and
+        // edge for the same reason as the comment badges.
+        const flagged = flagRef.current;
+        if (flagged.size > 0) {
+          for (const placed of drawOrder) {
+            if (preview && !focusKeys.has(placed.key)) continue;
+            if (!flagged.has(placed.key)) continue;
+            const offset = placed.radius * 0.72;
+            const cx = placed.x - offset;
+            const cy = placed.y - offset;
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - FLAG_SIZE);
+            ctx.lineTo(cx + FLAG_SIZE, cy + FLAG_SIZE * 0.75);
+            ctx.lineTo(cx - FLAG_SIZE, cy + FLAG_SIZE * 0.75);
+            ctx.closePath();
+            ctx.lineWidth = BADGE_HALO_WIDTH;
+            ctx.strokeStyle = badgeHalo;
+            ctx.stroke();
+            ctx.fillStyle = flagColour;
+            ctx.fill();
+            // The "!": a short bar and a dot, in the halo colour.
+            ctx.beginPath();
+            ctx.moveTo(cx, cy - FLAG_SIZE * 0.42);
+            ctx.lineTo(cx, cy + FLAG_SIZE * 0.18);
+            ctx.lineWidth = 1.4;
+            ctx.strokeStyle = badgeHalo;
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.arc(cx, cy + FLAG_SIZE * 0.48, 0.8, 0, Math.PI * 2);
+            ctx.fillStyle = badgeHalo;
+            ctx.fill();
           }
         }
 

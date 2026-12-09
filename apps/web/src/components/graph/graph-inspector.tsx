@@ -6,7 +6,8 @@ import { JevAssessment, jevAssessment } from "@/components/graph/jev-assessment"
 
 import detailAttributeNames from "../../../../../backend/app/graph/detail-attributes.json";
 
-import type { GraphEdge, GraphEdgeDetails, GraphNode, GraphNodeDetails, GraphSelection } from "@/lib/api-types";
+import type { FlagSeverity, GraphEdge, GraphEdgeDetails, GraphNode, GraphNodeDetails, GraphSelection, WorkspaceFlag } from "@/lib/api-types";
+import { routes } from "@/lib/routes";
 
 export type InspectorState =
   | { kind: "loading" }
@@ -75,6 +76,31 @@ function MoreDetails({ details }: { details: GraphNodeDetails | GraphEdgeDetails
   );
 }
 
+const SEVERITY_WORDS: Record<FlagSeverity, string> = { HIGH: "High", MEDIUM: "Medium", LOW: "Low" };
+
+/** T-31.2: the open flags on this node, each linking to its row in the review queue. */
+function FlagNotice({ flags, workspaceId }: { flags: WorkspaceFlag[]; workspaceId: string }) {
+  return (
+    <section aria-label="Flagged for review" className="mb-5 rounded-lg border border-[var(--cortex-graph-flag)]/40 bg-[var(--cortex-graph-flag)]/5 px-3 py-3">
+      <h3 className="flex items-center gap-2 text-xs font-medium text-foreground">
+        <span aria-hidden="true" className="block size-2.5 bg-[var(--cortex-graph-flag)] [clip-path:polygon(50%_0%,100%_100%,0%_100%)]" />
+        Flagged for review
+      </h3>
+      <ul className="mt-2 space-y-2">
+        {flags.map((flag) => (
+          <li key={flag.id} className="text-xs leading-5">
+            <p className="text-muted">{flag.label} · {SEVERITY_WORDS[flag.severity]} priority</p>
+            <p className="break-words text-foreground">{flag.summary}</p>
+            <a href={`${routes.workspace.review(workspaceId)}?flag=${encodeURIComponent(flag.id)}`} className="inline-flex min-h-8 items-center text-muted underline-offset-4 hover:text-foreground hover:underline">
+              Open in review queue
+            </a>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function ConnectionRow({ connection: { node, edge, outgoing }, onNavigate }: { connection: Connection; onNavigate?: Navigate }) {
   return (
     <li className="flex items-start gap-3 border-b border-border/20 py-3 last:border-0">
@@ -87,7 +113,7 @@ function ConnectionRow({ connection: { node, edge, outgoing }, onNavigate }: { c
   );
 }
 
-function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit = false, connections = [], connectionsTruncated = false, onNavigate }: {
+function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit = false, connections = [], connectionsTruncated = false, onNavigate, flags = [], workspaceId }: {
   selection: Exclude<GraphSelection, null>;
   state: InspectorState;
   onClose: () => void;
@@ -97,6 +123,9 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
   connections?: Connection[];
   connectionsTruncated?: boolean;
   onNavigate?: Navigate;
+  /** T-31.2: open flags on the selected node. */
+  flags?: WorkspaceFlag[];
+  workspaceId?: string;
 }) {
   const [tab, setTab] = useState<Tab>("overview");
   const id = useId();
@@ -139,6 +168,7 @@ function InspectorPanel({ selection, state, onClose, children, onDelete, canEdit
       <div role="tabpanel" id={`${id}-overview-panel`} aria-labelledby={`${id}-overview`} hidden={tab !== "overview"} className="pt-5">
         {state.kind === "loading" ? <p role="status" className="text-sm text-muted">Loading graph details…</p> : null}
         {state.kind === "error" ? <p role="alert" className="text-sm text-danger">{isEdge ? "Evidence details unavailable for this edge" : "Evidence details unavailable for this node"}</p> : null}
+        {!isEdge && flags.length > 0 && workspaceId ? <FlagNotice flags={flags} workspaceId={workspaceId} /> : null}
         {details ? <>
           {state.kind === "edge" ? <div className="mb-5 flex flex-col items-start gap-1 text-sm"><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.source.key })} className="min-h-8 text-left hover:underline">{state.details.source.title}</button><span className="text-xs text-muted">↓ {readable(String(details.attributes.relationship_type || details.type))}</span><button type="button" disabled={!onNavigate} onClick={() => onNavigate?.({ kind: "node", key: state.details.target.key })} className="min-h-8 text-left hover:underline">{state.details.target.title}</button></div> : null}
           {assessment ? <JevAssessment assessment={assessment} /> : <ArtifactContent content={details.content} isEdge={isEdge} isDocument={details.type === "Document"} />}

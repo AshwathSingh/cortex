@@ -24,6 +24,8 @@ const { replace, routerMock } = vi.hoisted(() => {
 });
 
 vi.mock("next/navigation", () => ({ useRouter: () => routerMock }));
+// The Jev check fetches its own status; it has its own suite.
+vi.mock("@/components/review/contradiction-check", () => ({ ContradictionCheck: () => null }));
 
 function flag(over: Partial<WorkspaceFlag> = {}): WorkspaceFlag {
   return {
@@ -109,7 +111,7 @@ describe("ReviewQueue", () => {
     expect(await screen.findByRole("heading", { name: flag().summary })).toBeInTheDocument();
     expect(within(screen.getByRole("article")).getByText("Out of date")).toBeInTheDocument();
     expect(within(screen.getByRole("article")).getByText("Medium priority")).toBeInTheDocument();
-    expect(screen.getByText(/1 signal needs review/)).toBeInTheDocument();
+    expect(screen.getByText(/1 awaiting review · 0 reviewed/)).toBeInTheDocument();
   });
 
   it("shows the evidence that produced it (AC4)", async () => {
@@ -288,7 +290,7 @@ describe("review investigation workflow", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Finding type" }), "CONTRADICTED");
     await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "HIGH");
     expect(screen.getByRole("heading", { name: "Architecture mismatch" })).toBeInTheDocument();
-    expect(screen.getByText("Showing 1 of 2 findings")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 2 awaiting review")).toBeInTheDocument();
     await user.selectOptions(screen.getByRole("combobox", { name: "Priority" }), "LOW");
     expect(screen.getByText("No findings match these filters.")).toBeInTheDocument();
     expect(screen.queryByText("Nothing needs review")).not.toBeInTheDocument();

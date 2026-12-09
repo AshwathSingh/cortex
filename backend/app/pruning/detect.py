@@ -28,9 +28,14 @@ fire on real data. A rule that never fires is dead code dressed up as a feature,
 which is why there is no "merged but still open" check here: GitHub closes merged
 pull requests, so the inconsistency it would look for cannot arrive.
 
-Deliberately not learned, not scored by a model: a flag the reader cannot argue
-with is a flag they cannot act on, so every one carries the evidence that
-produced it (AC4) and nothing else decides the outcome.
+The three rules here are deliberately not learned and not scored by a model: a
+flag the reader cannot argue with is a flag they cannot act on, so every one
+carries the evidence that produced it (AC4) and nothing else decides the outcome.
+
+The title-matching contradiction rule only catches near-identical titles. US-30
+adds a second contradiction check that judges pairs by *meaning*, asking Jev in
+``app.pruning.contradictions``; it runs only on an editor's request, stores its
+judgements, and its flags carry Jev's answers as evidence in the same shape.
 """
 
 import hashlib
@@ -146,10 +151,17 @@ class GraphItem:
 
 @dataclass(frozen=True)
 class Evidence:
-    """One fact that contributed to a flag (AC4)."""
+    """One fact that contributed to a flag (AC4).
+
+    ``threshold`` is the line the fact was measured against, when there is one,
+    so the evidence panel can show "1 year ago" beside "raised after 90 days"
+    and the reader can see exactly why this item tripped and a newer one did
+    not (T-30.4).
+    """
 
     label: str
     detail: str
+    threshold: str | None = None
 
 
 @dataclass(frozen=True)
@@ -158,6 +170,10 @@ class FlagTarget:
     type: str
     title: str
     url: str | None = None
+    #: False when the item has left the graph since the finding was made -- a
+    #: stored contradiction can outlive one of its items (T-30.4). Rule-based
+    #: findings are computed from the current graph, so theirs are always True.
+    present: bool = True
 
 
 @dataclass(frozen=True)
@@ -170,6 +186,22 @@ class Flag:
     summary: str
     targets: tuple[FlagTarget, ...]
     evidence: tuple[Evidence, ...] = field(default_factory=tuple)
+    #: A hash of the facts this rule looked at (T-32.4). A review is kept
+    #: against it: while the facts are unchanged the finding stays cleared,
+    #: and once they change it is raised again. Deliberately *not* the derived
+    #: values -- idle days grow every day, and re-raising a reviewed stale item
+    #: daily would make reviewing it pointless.
+    fingerprint: str = ""
+
+
+def _fingerprint(rule: "FlagRule", facts: list[tuple]) -> str:
+    """Stable over the facts, independent of the order items were read in."""
+    parts = [rule.value, *sorted(repr(fact) for fact in facts)]
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
+
+
+def _when(moment: datetime | None) -> str | None:
+    return moment.isoformat() if moment else None
 
 
 def _flag_id(rule: FlagRule, keys: tuple[str, ...]) -> str:
@@ -231,8 +263,15 @@ def _stale_flag(item: GraphItem, now: datetime) -> Flag | None:
     )
     words = _age_words(idle)
     evidence = [
-        Evidence("Last activity", f"{_on(touched)}, {words} ago"),
-        Evidence("State", item.state or "open"),
+        Evidence(
+            "Last activity",
+            f"{_on(touched)}, {words} ago",
+            threshold=(
+                f"Raised after {STALE_AFTER.days} days without activity; "
+                f"medium after {STALE_SERIOUS.days}, high after {STALE_CRITICAL.days}"
+            ),
+        ),
+        Evidence("State", item.state or "open", threshold="Only open items are checked"),
     ]
     if item.created_at is not None:
         evidence.append(Evidence("Opened", _on(item.created_at)))
@@ -250,6 +289,9 @@ def _stale_flag(item: GraphItem, now: datetime) -> Flag | None:
         ),
         targets=(_target(item),),
         evidence=tuple(evidence),
+        fingerprint=_fingerprint(
+            FlagRule.STALE, [(item.key, item.state, _when(touched))]
+        ),
     )
 
 
@@ -292,6 +334,10 @@ def _contradiction_flag(resolved: GraphItem, unresolved: GraphItem) -> Flag:
                 "Same subject",
                 "Both titles are identical once case, punctuation and word "
                 "order are ignored",
+                threshold=(
+                    f"Titles must match exactly after normalising, and have at "
+                    f"least {MIN_TITLE_WORDS} meaningful words"
+                ),
             ),
             # Labelled by role rather than by title: the two items usually have
             # near-identical titles, which is the whole point, so titled labels
@@ -307,6 +353,13 @@ def _contradiction_flag(resolved: GraphItem, unresolved: GraphItem) -> Flag:
                 f"{_on(unresolved.updated_at)}",
             ),
             Evidence("Repository", resolved.repo or "unknown"),
+        ),
+        fingerprint=_fingerprint(
+            FlagRule.CONTRADICTED,
+            [
+                (item.key, item.title, item.state, _when(item.closed_at), _when(item.merged_at))
+                for item in (resolved, unresolved)
+            ],
         ),
     )
 
@@ -366,11 +419,16 @@ def _thin_flag(item: GraphItem) -> Flag | None:
             Evidence(
                 "Description",
                 "empty" if not item.body.strip() else f"{len(item.body.strip())} characters",
+                threshold=f"Under {MIN_BODY_CHARS} characters counts as no description",
             )
         )
     if unattributed:
         evidence.append(
-            Evidence("Author", "no author is recorded in the graph")
+            Evidence(
+                "Author",
+                "no author is recorded in the graph",
+                threshold="Every item needs someone to ask about it",
+            )
         )
     evidence.append(Evidence("State", item.state or "open"))
 
@@ -393,6 +451,9 @@ def _thin_flag(item: GraphItem) -> Flag | None:
         summary=f"{_item_name(item)} {problem}.",
         targets=(_target(item),),
         evidence=tuple(evidence),
+        fingerprint=_fingerprint(
+            FlagRule.THIN, [(item.key, item.state, item.body.strip(), item.author_login)]
+        ),
     )
 
 

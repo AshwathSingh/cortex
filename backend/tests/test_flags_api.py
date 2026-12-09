@@ -206,6 +206,8 @@ def test_a_flag_names_its_items_and_how_serious_it_is(api_db):
         "type": "Issue",
         "title": "Dangling task",
         "url": "https://github.com/cortex/app/issues/7",
+        # Rule findings come from the current graph, so their items are present.
+        "present": True,
     }
 
 
