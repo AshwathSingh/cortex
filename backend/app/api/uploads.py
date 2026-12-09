@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
 from app.db.neo4j_driver import get_driver
+from app.graph.mutations import MutationEvent, record_mutation
 from app.models import DataSource
 from app.services.source_failures import FailureCategory
 from app.services.workspaces import lock_active_workspace
@@ -175,7 +176,9 @@ async def upload_document(
 
     _check_upload_fence(session, workspace_id, filename, revision)
     try:
-        write_document(driver, document, workspace_id=workspace_id)
+        graph_snapshot = write_document(
+            driver, document, workspace_id=workspace_id, capture_snapshot=True
+        )
     except (Neo4jError, DriverError):
         raise _rejected(
             session,
@@ -203,6 +206,23 @@ async def upload_document(
         DataSource.external_ref != filename,
     ))
     session.commit()
+
+    record_mutation(
+        MutationEvent(
+            str(workspace_id),
+            f"user:{user.id}",
+            "source.synced",
+            detail={
+                "kind": UPLOAD_KIND,
+                "external_ref": filename,
+                "counts": {"sections": len(sections)},
+            },
+            graph_snapshot=(
+                {"nodes": graph_snapshot.nodes, "edges": graph_snapshot.edges}
+                if graph_snapshot is not None else None
+            ),
+        )
+    )
 
     return UploadResponse(
         filename=filename,

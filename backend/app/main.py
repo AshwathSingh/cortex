@@ -25,21 +25,29 @@ from app.jira import scheduler as jira_scheduler
 from app.config import settings
 from app.db.neo4j_driver import close_driver
 from app.db.postgres import dispose_engine
+from app.graph.timeline import (
+    register_timeline_listener,
+    unregister_timeline_listener,
+)
 from app.security import validate_encryption_keys
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_encryption_keys()
+    register_timeline_listener()
     # US-23: the agent only runs when a Jev key is configured.
     agent_events.configure(
         agent_events.default_factory if settings.connection_agent_enabled else None
     )
     jira_scheduler.start_scheduler()
-    yield
-    jira_scheduler.stop_scheduler()
-    close_driver()
-    dispose_engine()
+    try:
+        yield
+    finally:
+        unregister_timeline_listener()
+        jira_scheduler.stop_scheduler()
+        close_driver()
+        dispose_engine()
 
 
 app = FastAPI(title="Cortex", lifespan=lifespan)

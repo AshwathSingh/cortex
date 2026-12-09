@@ -45,6 +45,7 @@ from app.services.data_sources import (
     record_sync_success,
 )
 from app.services.workspaces import lock_active_workspace
+from app.graph.mutations import MutationEvent, record_mutation
 from app.services.source_removal import ingestion_fence, check_ingestion_fence
 
 
@@ -186,7 +187,7 @@ def run_ingestion(
 
     check_ingestion_fence(session, workspace_id, adapter.kind, external_ref, revision)
     try:
-        adapter.write(driver, fetched, workspace_id=workspace_id)
+        graph_snapshot = adapter.write(driver, fetched, workspace_id=workspace_id)
     except ValidationError as error:
         detail = f"{adapter.kind} returned an unexpected payload shape"
         _fail(
@@ -220,6 +221,22 @@ def run_ingestion(
         kind=adapter.kind,
     )
     session.commit()
+    record_mutation(
+        MutationEvent(
+            str(workspace_id),
+            f"user:{user_id}" if user_id is not None else "system:source_sync",
+            "source.synced",
+            detail={
+                "kind": adapter.kind,
+                "external_ref": external_ref,
+                "counts": fetched.counts,
+            },
+            graph_snapshot=(
+                {"nodes": graph_snapshot.nodes, "edges": graph_snapshot.edges}
+                if graph_snapshot is not None else None
+            ),
+        )
+    )
     # Relationship detection is explicitly requested by an editor, never by sync.
     return IngestionOutcome(
         external_ref=fetched.external_ref,

@@ -32,13 +32,22 @@ class MutationEvent:
     action: str  # edge.* | source.graph_removed | source.removed
     edge_id: str | None = None
     detail: dict[str, Any] = field(default_factory=dict)
+    event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
+    occurred_at: str = field(default_factory=lambda: now_iso())
+    graph_snapshot: dict[str, Any] | None = None
 
 
 _listeners: list[Callable[[MutationEvent], None]] = []
 
 
 def add_mutation_listener(listener: Callable[[MutationEvent], None]) -> None:
-    _listeners.append(listener)
+    if listener not in _listeners:
+        _listeners.append(listener)
+
+
+def remove_mutation_listener(listener: Callable[[MutationEvent], None]) -> None:
+    if listener in _listeners:
+        _listeners.remove(listener)
 
 
 def record_mutation(event: MutationEvent) -> None:

@@ -54,6 +54,10 @@ CONSTRAINTS = [
     # Jira issues (US-13); ids are ``jira/<issue id>``.
     "CREATE CONSTRAINT jira_issue_workspace_unique IF NOT EXISTS "
     "FOR (j:JiraIssue) REQUIRE (j.id, j.workspace_id) IS UNIQUE",
+    # Graph history events live beside workspace artifacts but are excluded
+    # from graph reads by label. Their event id makes listener retries safe.
+    "CREATE CONSTRAINT graph_mutation_event_unique IF NOT EXISTS "
+    "FOR (e:GraphMutation) REQUIRE e.event_id IS UNIQUE",
 ]
 
 
@@ -64,6 +68,9 @@ INDEXES = [
     f"CREATE INDEX {label.lower()}_workspace_idx IF NOT EXISTS "
     f"FOR (n:{label}) ON (n.workspace_id)"
     for label in ("Repository", "Author", "PullRequest", "Issue")
+] + [
+    "CREATE INDEX graph_mutation_workspace_timeline IF NOT EXISTS "
+    "FOR (e:GraphMutation) ON (e.workspace_id, e.occurred_at)"
 ]
 
 

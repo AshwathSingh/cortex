@@ -33,6 +33,8 @@ from app.graph.queries import (
     fetch_source_summaries,
     mutate_graph_edge,
 )
+from app.graph.timeline import list_events as list_graph_timeline_events
+from app.graph.timeline import read_event_state as read_graph_timeline_state
 from app.models import SyncStatus, SourceRemoval
 from sqlalchemy import select
 from app.permissions import Permission
@@ -69,6 +71,52 @@ class GraphResponse(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]
     truncated: bool
+
+
+class GraphTimelineEvent(BaseModel):
+    event_id: str
+    occurred_at: str
+    actor: str
+    action: str
+    summary: str
+
+
+class GraphTimelineResponse(BaseModel):
+    workspace_id: uuid.UUID
+    events: list[GraphTimelineEvent]
+
+
+class GraphNodeUpdate(BaseModel):
+    before: GraphNode
+    after: GraphNode
+
+
+class GraphEdgeUpdate(BaseModel):
+    before: GraphEdge
+    after: GraphEdge
+
+
+class GraphNodeChanges(BaseModel):
+    added: list[GraphNode]
+    removed: list[GraphNode]
+    updated: list[GraphNodeUpdate]
+
+
+class GraphEdgeChanges(BaseModel):
+    added: list[GraphEdge]
+    removed: list[GraphEdge]
+    updated: list[GraphEdgeUpdate]
+
+
+class GraphTimelineDiff(BaseModel):
+    nodes: GraphNodeChanges
+    edges: GraphEdgeChanges
+
+
+class GraphTimelineState(BaseModel):
+    event: GraphTimelineEvent
+    graph: GraphResponse
+    diff: GraphTimelineDiff
 
 
 class SourceSummary(BaseModel):
@@ -294,6 +342,43 @@ def read_workspace_graph(
         edges=[GraphEdge(**edge) for edge in payload.edges],
         truncated=payload.truncated,
     )
+
+
+@router.get("/{workspace_id}/graph/timeline", response_model=GraphTimelineResponse)
+def read_graph_timeline(
+    workspace_id: uuid.UUID,
+    user: CurrentUser,
+    session: DbSession,
+    driver: Driver = Depends(get_neo4j),
+) -> GraphTimelineResponse:
+    """List workspace graph changes in chronological order."""
+    load_workspace_for_user(session, user, workspace_id)
+    try:
+        events = list_graph_timeline_events(driver, str(workspace_id))
+    except (Neo4jError, DriverError):
+        raise HTTPException(status_code=503, detail="Graph history unavailable")
+    return GraphTimelineResponse(workspace_id=workspace_id, events=events)
+
+
+@router.get(
+    "/{workspace_id}/graph/timeline/{event_id}", response_model=GraphTimelineState
+)
+def read_graph_timeline_state_endpoint(
+    workspace_id: uuid.UUID,
+    event_id: str,
+    user: CurrentUser,
+    session: DbSession,
+    driver: Driver = Depends(get_neo4j),
+) -> GraphTimelineState:
+    """Return one exact post-mutation snapshot and its diff from the prior event."""
+    load_workspace_for_user(session, user, workspace_id)
+    try:
+        state = read_graph_timeline_state(driver, str(workspace_id), event_id)
+    except (Neo4jError, DriverError):
+        raise HTTPException(status_code=503, detail="Graph history unavailable")
+    if state is None:
+        raise HTTPException(status_code=404, detail="Graph history event not found")
+    return GraphTimelineState(**state)
 
 
 @router.get(

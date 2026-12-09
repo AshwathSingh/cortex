@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { CreateRelationshipDialog } from "@/components/graph/create-relationship-dialog";
 import { GraphCanvas } from "@/components/graph/graph-canvas";
 import { GraphComments } from "@/components/graph/graph-comments";
 import { GraphEdgeLegend } from "@/components/graph/graph-edge-legend";
 import { GraphInspector, type InspectorState } from "@/components/graph/graph-inspector";
+import { GraphTimeline } from "@/components/graph/graph-timeline";
 import { SuggestedConnections } from "@/components/graph/suggested-connections";
 import { SuggestRelationships } from "@/components/graph/suggest-relationships";
 import { buttonClassName } from "@/components/ui/button";
@@ -91,6 +92,13 @@ const NODE_TYPES: {
 const ALL_NODE_TYPES = NODE_TYPES.map(({ type }) => type);
 const NO_HIGHLIGHTS: string[] = [];
 
+function historicalNodeMatchesSearch(node: GraphNode, searchTerm: string): boolean {
+  const query = searchTerm.toLocaleLowerCase().trim().replace(/\s+/g, " ");
+  const searchableText = `${node.title} ${node.key} ${node.repo ?? ""} ${node.number ?? ""}`
+    .toLocaleLowerCase();
+  return searchableText.includes(query);
+}
+
 type State =
   | { kind: "loading" }
   | { kind: "ready"; graph: WorkspaceGraph; requestKey: string; requestError?: string; requestErrorKey?: string }
@@ -116,6 +124,7 @@ export function GraphView({
   const router = useRouter();
   const workspaceContext = useOptionalWorkspace();
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [historicalGraph, setHistoricalGraph] = useState<WorkspaceGraph | null>(null);
   const [selection, setSelection] = useState<GraphSelection>(focusNodeKey ? { kind: "node", key: focusNodeKey } : null);
   const [inspectorState, setInspectorState] = useState<InspectorState>({ kind: "loading" });
   // T-27.4: which nodes and edges carry comments, for the canvas badges.
@@ -138,6 +147,17 @@ export function GraphView({
   const [relationshipError, setRelationshipError] = useState<string | null>(null);
   const [isCreatingRelationship, setIsCreatingRelationship] = useState(false);
   const requestKey = JSON.stringify([searchTerm, [...selectedTypes].sort()]);
+
+  const handleHistoricalGraphChange = useCallback((graph: WorkspaceGraph | null) => {
+    setHistoricalGraph(graph);
+    if (!graph) return;
+    setSelection(null);
+    setShowSuggestions(false);
+    setPendingRelationship(null);
+    setLinkMode(false);
+    setLinkSource(null);
+    setRelationshipNotice("");
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchTerm(searchInput.trim()), 300);
@@ -237,23 +257,29 @@ export function GraphView({
   }, [router, selection, workspaceId]);
 
   const graph = state.kind === "ready" ? state.graph : null;
+  const displayGraph = historicalGraph ?? graph;
+  const viewingHistory = historicalGraph !== null;
+  const canEditDisplayedGraph = canEdit && !viewingHistory;
   const commentTarget = targetFor(selection);
   const graphMatchesRequest = state.kind === "ready" && state.requestKey === requestKey;
-  const isWorkspaceEmpty = graph !== null
-    && graph.nodes.length === 0
+  const isWorkspaceEmpty = displayGraph !== null
+    && displayGraph.nodes.length === 0
     && !searchTerm
     && selectedTypes.length === ALL_NODE_TYPES.length;
-  const isSearchEmpty = graph !== null && graph.nodes.length === 0 && Boolean(searchTerm);
   const visibleNodes = useMemo(
-    () => graph ? graph.nodes.filter((node) => selectedTypes.includes(node.type)) : [],
-    [graph, selectedTypes],
+    () => displayGraph
+      ? displayGraph.nodes.filter((node) => selectedTypes.includes(node.type)
+        && (!viewingHistory || !searchTerm || historicalNodeMatchesSearch(node, searchTerm)))
+      : [],
+    [displayGraph, selectedTypes, searchTerm, viewingHistory],
   );
+  const isSearchEmpty = displayGraph !== null && Boolean(searchTerm) && visibleNodes.length === 0;
   const visibleKeys = useMemo(() => new Set(visibleNodes.map((node) => node.key)), [visibleNodes]);
   const visibleEdges = useMemo(
-    () => graph
-      ? graph.edges.filter((edge) => visibleKeys.has(edge.source) && visibleKeys.has(edge.target))
+    () => displayGraph
+      ? displayGraph.edges.filter((edge) => visibleKeys.has(edge.source) && visibleKeys.has(edge.target))
       : [],
-    [graph, visibleKeys],
+    [displayGraph, visibleKeys],
   );
   const reviewOpen = showSuggestions && !selection;
   const activePreview = reviewOpen ? previewSuggestion : null;
@@ -273,8 +299,11 @@ export function GraphView({
   const connectionPreview = useMemo(() => activePreview ? ({ source: activePreview.source.key, target: activePreview.target.key, relationshipType: activePreview.relationship_type }) : null, [activePreview]);
   const highlightedNodeKeys = useMemo(
     () => selection?.kind === "node" && selection.key === focusNodeKey ? [selection.key]
-      : graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key) : NO_HIGHLIGHTS,
-    [graphMatchesRequest, searchTerm, visibleNodes, selection, focusNodeKey],
+      : viewingHistory && searchTerm
+        ? visibleNodes.map((node) => node.key)
+        : graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key)
+        : NO_HIGHLIGHTS,
+    [graphMatchesRequest, searchTerm, visibleNodes, selection, focusNodeKey, viewingHistory],
   );
 
   function selectTypes(nextTypes: GraphNodeType[]) {
@@ -282,13 +311,13 @@ export function GraphView({
     if (!selection) return;
 
     const nextVisibleKeys = new Set(
-      (graph?.nodes ?? [])
+      (displayGraph?.nodes ?? [])
         .filter((node) => nextTypes.includes(node.type))
         .map((node) => node.key),
     );
     const selectionRemainsVisible = selection.kind === "node"
       ? nextVisibleKeys.has(selection.key)
-      : (graph?.edges ?? []).some((edge) =>
+      : (displayGraph?.edges ?? []).some((edge) =>
           nextVisibleKeys.has(edge.source)
           && nextVisibleKeys.has(edge.target)
           && edge.source === selection.edge.source
@@ -318,7 +347,7 @@ export function GraphView({
 
 
   async function removeSelectedEdge() {
-    if (!canEdit || selection?.kind !== "edge" || state.kind !== "ready") return;
+    if (!canEditDisplayedGraph || selection?.kind !== "edge" || state.kind !== "ready") return;
     const edge = selection.edge;
     if (!window.confirm("Remove this relationship from the workspace graph?")) return;
     const previous = state.graph;
@@ -340,12 +369,13 @@ export function GraphView({
   }
 
   async function handleCanvasSelection(nextSelection: GraphSelection) {
+    if (viewingHistory) return;
     if (linkSource && nextSelection?.kind === "node") {
       if (linkSource === nextSelection.key) {
         setRelationshipNotice("Choose two different nodes.");
         return;
       }
-      const currentGraph = state.kind === "ready" ? state.graph : null;
+      const currentGraph = displayGraph;
       if (currentGraph?.edges.some((edge) =>
         (edge.source === linkSource && edge.target === nextSelection.key)
         || (edge.source === nextSelection.key && edge.target === linkSource))) {
@@ -370,7 +400,7 @@ export function GraphView({
   }
 
   async function createRelationship(rationale: string) {
-    if (!pendingRelationship || isCreatingRelationship) return;
+    if (!pendingRelationship || isCreatingRelationship || viewingHistory) return;
     setIsCreatingRelationship(true);
     setRelationshipError(null);
     try {
@@ -413,7 +443,7 @@ export function GraphView({
   }
 
   const isUpdatingGraph = Boolean(
-    graph && (!graphMatchesRequest || searchInput.trim() !== searchTerm),
+      displayGraph && !viewingHistory && (!graphMatchesRequest || searchInput.trim() !== searchTerm),
   );
   const resultSummary = searchTerm
     ? `${visibleNodes.length} ${visibleNodes.length === 1 ? "match" : "matches"}`
@@ -421,7 +451,8 @@ export function GraphView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {graph && !isWorkspaceEmpty ? (
+      <GraphTimeline workspaceId={workspaceId} onGraphChange={handleHistoricalGraphChange} />
+      {displayGraph && !isWorkspaceEmpty ? (
         <div
           className="border-b border-[var(--cortex-graph-divider)] bg-background/30 px-6 py-3"
         >
@@ -542,8 +573,8 @@ export function GraphView({
               />
               {visibleEdges.some((edge) => edge.origin === "agent" || edge.type === "AGENT_RELATIONSHIP") ? <button type="button" aria-pressed={showAgentLinks} disabled={reviewOpen}
                 onClick={() => setShowAgentLinks((value) => !value)} className="min-h-9 rounded-md px-2 text-xs text-muted hover:text-foreground disabled:opacity-40">{showAgentLinks ? "Hide detected links" : "Show detected links"}</button> : null}
-              {connectionSummary && canEdit ? <SuggestRelationships key={workspaceId} workspaceId={workspaceId} summary={connectionSummary} onChanged={refreshConnections} /> : null}
-              {connectionSummary && connectionSummary.pending_review > 0 ? (
+              {connectionSummary && canEditDisplayedGraph ? <SuggestRelationships key={workspaceId} workspaceId={workspaceId} summary={connectionSummary} onChanged={refreshConnections} /> : null}
+              {connectionSummary && connectionSummary.pending_review > 0 && !viewingHistory ? (
                 <button
                   type="button"
                   ref={suggestionTrigger}
@@ -620,25 +651,29 @@ export function GraphView({
             <section className="grid size-full place-items-center px-6 text-center">
               <div>
                 <h2 className="text-xl font-semibold text-foreground">
-                  Your graph starts with a source
+                  {viewingHistory ? "No graph items at this point in history" : "Your graph starts with a source"}
                 </h2>
-                <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
-                  Add a GitHub repository to map its pull requests, issues, and authors.
-                </p>
-                <Link
-                  href={`/workspaces/${workspaceId}/ingest`}
-                  className={buttonClassName({
-                    className: "mt-7",
-                    variant: "primary",
-                  })}
-                >
-                  Add a GitHub repository
-                </Link>
+                {viewingHistory ? null : (
+                  <>
+                    <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted">
+                      Add a GitHub repository to map its pull requests, issues, and authors.
+                    </p>
+                    <Link
+                      href={`/workspaces/${workspaceId}/ingest`}
+                      className={buttonClassName({
+                        className: "mt-7",
+                        variant: "primary",
+                      })}
+                    >
+                      Add a GitHub repository
+                    </Link>
+                  </>
+                )}
               </div>
             </section>
           ) : null}
 
-          {graph && !isWorkspaceEmpty && visibleNodes.length === 0 ? (
+          {displayGraph && !isWorkspaceEmpty && visibleNodes.length === 0 ? (
             <section className="grid size-full place-items-center px-6 text-center">
               <div>
                 <h2 className="text-lg font-semibold text-foreground">
@@ -658,9 +693,9 @@ export function GraphView({
             </section>
           ) : null}
 
-          {graph && !isWorkspaceEmpty && visibleNodes.length > 0 ? (
+          {displayGraph && !isWorkspaceEmpty && visibleNodes.length > 0 ? (
             <>
-              {canEdit ? (
+              {canEditDisplayedGraph ? (
                 <button
                   type="button"
                   onClick={() => {
@@ -738,7 +773,7 @@ export function GraphView({
               : "Drag to pan, use the mouse wheel or graph controls to zoom, and select a node or connection to inspect its details and its comments. A filled dot marks comments you have not read. Click empty graph space to close the inspector."}
           </span>
 
-          {graph?.truncated ? (
+          {displayGraph?.truncated ? (
             <p
               role="status"
               className="absolute right-5 top-5 rounded-md border border-[var(--cortex-graph-divider)] bg-background/80 px-3 py-2 text-xs text-muted backdrop-blur-sm"
@@ -752,7 +787,7 @@ export function GraphView({
           <SuggestedConnections
             onPreviewChange={setPreviewSuggestion}
             workspaceId={workspaceId}
-            canEdit={canEdit}
+            canEdit={canEditDisplayedGraph}
             version={connectionTick}
             onChanged={refreshConnections}
             onClose={() => { setShowSuggestions(false); refreshConnections(); suggestionTrigger.current?.focus(); }}
@@ -769,13 +804,13 @@ export function GraphView({
                 if (focusNodeKey) router.replace(routes.workspace.graph(workspaceId), { scroll: false });
               }}
               onDelete={() => void removeSelectedEdge()}
-              canEdit={canEdit}
+              canEdit={canEditDisplayedGraph}
               onNavigate={(next) => {
                 void handleCanvasSelection(next);
                 inspectorPanel.current?.scrollTo?.({ top: 0 });
                 inspectorPanel.current?.focus();
               }}
-              connectionsTruncated={Boolean(graph?.truncated || searchTerm || selectedTypes.length !== ALL_NODE_TYPES.length)}
+              connectionsTruncated={Boolean(displayGraph?.truncated || searchTerm || selectedTypes.length !== ALL_NODE_TYPES.length)}
               connections={selection.kind === "node" ? visibleEdges
                 .filter((edge) => (edge.source === selection.key || edge.target === selection.key))
                 .flatMap((edge) => {

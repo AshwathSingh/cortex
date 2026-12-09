@@ -56,13 +56,14 @@ class GitHubAdapter(SourceAdapter):
         fetched: FetchedSource,
         *,
         workspace_id: str | uuid.UUID,
-    ) -> None:
-        write_graph(
+    ):
+        return write_graph(
             driver,
             fetched.external_ref,
             fetched.payloads["pull_requests"],
             fetched.payloads["issues"],
             workspace_id=workspace_id,
+            capture_snapshot=True,
         )
 
     # No close() override on purpose: the GitHub client is injected by a FastAPI

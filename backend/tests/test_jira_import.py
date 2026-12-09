@@ -257,7 +257,7 @@ def test_import_writes_every_page_scoped_to_the_workspace(editor):
     connect(client, ["KAN"])
     r = client.post("/api/ingest/jira", json={"workspace_id": WS})
     assert r.status_code == 200 and r.json() == {"site": SITE, "issues": 3}
-    (cypher, params), = driver.tx.calls
+    (cypher, params), = [call for call in driver.tx.calls if "rows" in call[1]]
     assert "workspace_id: $workspace_id" in cypher
     assert params["workspace_id"] == WS
     assert [row["id"] for row in params["rows"]] == [
@@ -281,8 +281,9 @@ def test_reimport_sends_the_same_ids_so_nothing_is_duplicated(editor):
     connect(client, ["KAN"])
     for _ in range(2):
         assert client.post("/api/ingest/jira", json={"workspace_id": WS}).status_code == 200
-    ids = [c[1]["rows"][0]["id"] for c in driver.tx.calls]
-    assert ids == ["jira/acme.atlassian.net/10001", "jira/acme.atlassian.net/10001"] and "MERGE" in driver.tx.calls[0][0]
+    upserts = [call for call in driver.tx.calls if "rows" in call[1]]
+    ids = [call[1]["rows"][0]["id"] for call in upserts]
+    assert ids == ["jira/acme.atlassian.net/10001", "jira/acme.atlassian.net/10001"] and "MERGE" in upserts[0][0]
 
 
 def test_import_needs_a_connection_and_a_project(editor):

@@ -301,6 +301,31 @@ export type WorkspaceGraph = {
   truncated: boolean;
 };
 
+export type GraphTimelineEvent = {
+  event_id: string;
+  occurred_at: string;
+  actor: string;
+  action: string;
+  summary: string;
+};
+
+export type GraphTimelineChanges<T> = {
+  added: T[];
+  removed: T[];
+  updated: { before: T; after: T }[];
+};
+
+export type GraphTimelineDiff = {
+  nodes: GraphTimelineChanges<GraphNode>;
+  edges: GraphTimelineChanges<GraphEdge>;
+};
+
+export type GraphTimelineState = {
+  event: GraphTimelineEvent;
+  graph: WorkspaceGraph;
+  diff: GraphTimelineDiff;
+};
+
 /** Mirrors `app.pruning.detect.FlagRule`. */
 export type FlagRule = "STALE" | "CONTRADICTED" | "THIN";
 
