@@ -9,6 +9,7 @@ export const routes = {
     `/workspaces/new?from=${encodeURIComponent(workspaceId)}`,
   workspace: {
     home: (workspaceId: string) => workspacePath(workspaceId),
+    dashboard: (workspaceId: string) => `${workspacePath(workspaceId)}/dashboard`,
     account: (workspaceId: string) => `${workspacePath(workspaceId)}/account`,
     graph: (workspaceId: string) => `${workspacePath(workspaceId)}/graph`,
     review: (workspaceId: string) => `${workspacePath(workspaceId)}/review`,

@@ -9,9 +9,11 @@ import pytest
 
 from app.graph.queries import (
     EDGES_QUERY,
+    GRAPH_COUNTS_QUERY,
     GRAPH_LABELS,
     NODES_QUERY,
     fetch_graph,
+    fetch_graph_counts,
     node_key,
 )
 
@@ -148,6 +150,45 @@ def test_both_queries_filter_on_workspace_id():
     assert "n.workspace_id = $workspace_id" in NODES_QUERY
     assert "a.workspace_id = $workspace_id" in EDGES_QUERY
     assert "b.workspace_id = $workspace_id" in EDGES_QUERY
+
+
+def test_graph_counts_query_is_workspace_scoped_and_excludes_inactive_edges():
+    assert "n.workspace_id = $workspace_id" in GRAPH_COUNTS_QUERY
+    assert "a.workspace_id = $workspace_id" in GRAPH_COUNTS_QUERY
+    assert "b.workspace_id = $workspace_id" in GRAPH_COUNTS_QUERY
+    assert "coalesce(r.status, 'active') = 'active'" in GRAPH_COUNTS_QUERY
+    assert all(f"n:{label}" in GRAPH_COUNTS_QUERY for label in GRAPH_LABELS)
+
+
+def test_fetch_graph_counts_normalises_workspace_and_parses_aggregate_record():
+    class Result:
+        def single(self):
+            return {"total_nodes": 8, "total_edges": 5}
+
+    class Transaction:
+        def run(self, query, **parameters):
+            self.query = query
+            self.parameters = parameters
+            return Result()
+
+    class Session(FakeSession):
+        pass
+
+    class Driver:
+        def __init__(self):
+            self.tx = Transaction()
+
+        def session(self):
+            return Session(self.tx)
+
+    driver = Driver()
+
+    assert fetch_graph_counts(driver, WS.upper()) == {
+        "total_nodes": 8,
+        "total_edges": 5,
+    }
+    assert driver.tx.parameters == {"workspace_id": WS}
+    assert driver.tx.query is GRAPH_COUNTS_QUERY
 
 
 def test_queries_filter_nodes_and_both_edge_endpoints_by_selected_types():

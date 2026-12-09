@@ -301,6 +301,16 @@ export type WorkspaceGraph = {
   truncated: boolean;
 };
 
+export type WorkspaceDashboardMetrics = {
+  workspace_id: string;
+  total_nodes: number;
+  total_edges: number;
+  active_flags: number;
+  connected_sources: number;
+  flags_truncated: boolean;
+  generated_at: string;
+};
+
 export type GraphTimelineEvent = {
   event_id: string;
   occurred_at: string;

@@ -114,6 +114,14 @@ describe("WorkspaceShell", () => {
     expect(
       screen.getByRole("link", { name: `Account: ${USER.display_name}` }),
     ).toHaveAttribute("href", `/workspaces/${WORKSPACE.id}/account`);
+    expect(screen.getByRole("link", { name: "Dashboard" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE.id}/dashboard`,
+    );
+    expect(screen.getByRole("link", { name: "Ask Cortex" })).toHaveAttribute(
+      "href",
+      `/workspaces/${WORKSPACE.id}`,
+    );
     const shell = document.querySelector(`[data-workspace-id="${WORKSPACE.id}"]`);
     expect(shell).toHaveClass("min-w-0", "w-full");
     expect(shell).not.toHaveClass("min-w-[64rem]");

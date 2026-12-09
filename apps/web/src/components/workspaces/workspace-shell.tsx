@@ -9,6 +9,7 @@ import {
   type SidebarLink,
 } from "@/components/navigation/app-sidebar";
 import {
+  DashboardIcon,
   GraphIcon,
   HomeIcon,
   ManageIcon,
@@ -116,7 +117,12 @@ function WorkspaceShellFrame({
 
   const primaryLinks: SidebarLink[] = [
     {
-      label: "Home",
+      label: "Dashboard",
+      href: routes.workspace.dashboard(workspaceId),
+      icon: DashboardIcon,
+    },
+    {
+      label: "Ask Cortex",
       href: routes.workspace.home(workspaceId),
       icon: HomeIcon,
       exact: true,
