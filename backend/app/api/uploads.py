@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import CurrentUser, DbSession, load_workspace_for_user
 from app.db.neo4j_driver import get_driver
+from app.graph.mutations import MutationEvent, record_mutation
 from app.models import DataSource
 from app.services.source_failures import FailureCategory
 from app.services.workspaces import lock_active_workspace
@@ -203,6 +204,19 @@ async def upload_document(
         DataSource.external_ref != filename,
     ))
     session.commit()
+
+    record_mutation(
+        MutationEvent(
+            str(workspace_id),
+            f"user:{user.id}",
+            "source.synced",
+            detail={
+                "kind": UPLOAD_KIND,
+                "external_ref": filename,
+                "counts": {"sections": len(sections)},
+            },
+        )
+    )
 
     return UploadResponse(
         filename=filename,

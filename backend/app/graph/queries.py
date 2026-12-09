@@ -336,8 +336,8 @@ def fetch_graph(
     driver: Driver,
     workspace_id: str | uuid.UUID,
     *,
-    node_limit: int = DEFAULT_NODE_LIMIT,
-    edge_limit: int = DEFAULT_EDGE_LIMIT,
+    node_limit: int | None = DEFAULT_NODE_LIMIT,
+    edge_limit: int | None = DEFAULT_EDGE_LIMIT,
     node_types: tuple[str, ...] | list[str] | None = None,
     search_query: str | None = None,
 ) -> GraphPayload:
@@ -352,23 +352,30 @@ def fetch_graph(
     selected_types = list(node_types) if node_types is not None else None
     search_term = (" ".join(search_query.casefold().split()) or None) if search_query else None
 
+    node_query = NODES_QUERY if node_limit is not None else NODES_QUERY.replace("\nLIMIT $limit\n", "\n")
+    edge_query = EDGES_QUERY if edge_limit is not None else EDGES_QUERY.replace("\nLIMIT $limit\n", "\n")
+
     def work(tx) -> tuple[list, list]:
+        node_parameters = {
+            "workspace_id": workspace,
+            "node_types": selected_types,
+            "search_term": search_term,
+        }
+        edge_parameters = dict(node_parameters)
+        if node_limit is not None:
+            node_parameters["limit"] = node_limit
+        if edge_limit is not None:
+            edge_parameters["limit"] = edge_limit
         nodes = list(
             tx.run(
-                NODES_QUERY,
-                workspace_id=workspace,
-                node_types=selected_types,
-                search_term=search_term,
-                limit=node_limit,
+                node_query,
+                **node_parameters,
             )
         )
         edges = list(
             tx.run(
-                EDGES_QUERY,
-                workspace_id=workspace,
-                node_types=selected_types,
-                search_term=search_term,
-                limit=edge_limit,
+                edge_query,
+                **edge_parameters,
             )
         )
         return nodes, edges
@@ -396,7 +403,9 @@ def fetch_graph(
             dropped += 1
 
     truncated = (
-        len(node_records) >= node_limit or len(edge_records) >= edge_limit or dropped > 0
+        (node_limit is not None and len(node_records) >= node_limit)
+        or (edge_limit is not None and len(edge_records) >= edge_limit)
+        or dropped > 0
     )
     return GraphPayload(
         workspace_id=workspace, nodes=nodes, edges=edges, truncated=truncated
@@ -670,12 +679,31 @@ def mutate_graph_edge(driver: Driver, workspace_id, source_key: str, target_key:
             record = session.execute_write(lambda tx: tx.run(
                 DELETE_EDGE_QUERY, **params, edge_type=edge_type
             ).single())
-            return bool(record and record["deleted"])
-        record = session.execute_write(lambda tx: tx.run(
-            CREATE_MANUAL_EDGE_QUERY, **params, relationship_type=relationship_type,
-            rationale=rationale, created_by=created_by,
-        ).single())
-    return record is not None
+            changed = bool(record and record["deleted"])
+            action = "edge.removed"
+        else:
+            record = session.execute_write(lambda tx: tx.run(
+                CREATE_MANUAL_EDGE_QUERY, **params, relationship_type=relationship_type,
+                rationale=rationale, created_by=created_by,
+            ).single())
+            changed = record is not None
+            action = "edge.created"
+    if changed:
+        from app.graph.mutations import MutationEvent, record_mutation
+
+        record_mutation(
+            MutationEvent(
+                workspace,
+                f"user:{created_by}" if created_by else "system:unknown",
+                action,
+                detail={
+                    "source_key": source_key,
+                    "target_key": target_key,
+                    "relationship_type": relationship_type,
+                },
+            )
+        )
+    return changed
 
 
 # ---------------------------------------------------------------------------

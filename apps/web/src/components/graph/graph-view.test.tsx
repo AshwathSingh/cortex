@@ -118,6 +118,43 @@ afterEach(() => {
 });
 
 describe("GraphView inspector flow", () => {
+  it("renders the selected historical graph snapshot on the canvas", async () => {
+    const historicalGraph: WorkspaceGraph = {
+      workspace_id: WORKSPACE_ID,
+      nodes: [
+        { key: "Issue:30", id: 30, type: "Issue", title: "Historical issue", url: null, state: "open", repo: "acme/repo", number: 4 },
+      ],
+      edges: [],
+      truncated: false,
+    };
+    const event = {
+      event_id: "event-1",
+      occurred_at: "2026-12-08T12:00:00Z",
+      actor: "user:1",
+      action: "source.synced",
+      summary: "Added historical issue",
+    };
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path.endsWith("/graph/timeline")) return Promise.resolve(jsonResponse({ events: [event] }));
+      if (path.endsWith("/graph/timeline/event-1")) return Promise.resolve(jsonResponse({
+        event,
+        graph: historicalGraph,
+        diff: { nodes: { added: [], removed: [], updated: [] }, edges: { added: [], removed: [], updated: [] } },
+      }));
+      if (path.endsWith("/graph")) return Promise.resolve(jsonResponse(graph));
+      return Promise.resolve(jsonResponse(nodeDetails));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<GraphView workspaceId={WORKSPACE_ID} />);
+    await waitFor(() => expect(screen.getByTestId("visible-node-keys")).toHaveTextContent("Author:1,PullRequest:20"));
+    fireEvent.click(screen.getByRole("button", { name: "View history" }));
+
+    expect(await screen.findByText("Added historical issue")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("visible-node-keys")).toHaveTextContent("Issue:30"));
+  });
+
   it("loads selected node details and closes when blank canvas is selected", async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
