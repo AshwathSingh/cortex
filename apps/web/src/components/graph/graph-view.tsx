@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { CreateRelationshipDialog } from "@/components/graph/create-relationship-dialog";
 import { GraphCanvas } from "@/components/graph/graph-canvas";
@@ -141,15 +141,16 @@ export function GraphView({
   const [isCreatingRelationship, setIsCreatingRelationship] = useState(false);
   const requestKey = JSON.stringify([searchTerm, [...selectedTypes].sort()]);
 
-  useEffect(() => {
-    if (!historicalGraph) return;
+  const handleHistoricalGraphChange = useCallback((graph: WorkspaceGraph | null) => {
+    setHistoricalGraph(graph);
+    if (!graph) return;
     setSelection(null);
     setShowSuggestions(false);
     setPendingRelationship(null);
     setLinkMode(false);
     setLinkSource(null);
     setRelationshipNotice("");
-  }, [historicalGraph]);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearchTerm(searchInput.trim()), 300);
@@ -437,7 +438,7 @@ export function GraphView({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <GraphTimeline workspaceId={workspaceId} onGraphChange={setHistoricalGraph} />
+          <GraphTimeline workspaceId={workspaceId} onGraphChange={handleHistoricalGraphChange} />
       {displayGraph && !isWorkspaceEmpty ? (
         <div
           className="border-b border-[var(--cortex-graph-divider)] bg-background/30 px-6 py-3"
