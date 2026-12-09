@@ -118,6 +118,18 @@ afterEach(() => {
 });
 
 describe("GraphView inspector flow", () => {
+  it("offers PNG and SVG exports from the graph toolbar", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(jsonResponse(graph))));
+    render(<GraphView workspaceId={WORKSPACE_ID} />);
+
+    await screen.findByRole("button", { name: "Select node" });
+    fireEvent.click(screen.getByRole("button", { name: "Export graph" }));
+
+    expect(screen.getByRole("dialog", { name: "Export graph" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /PNG image/ })).toBeChecked();
+    expect(screen.getByRole("radio", { name: /SVG image/ })).toBeInTheDocument();
+  });
+
   it("renders the selected historical graph snapshot on the canvas", async () => {
     const historicalGraph: WorkspaceGraph = {
       workspace_id: WORKSPACE_ID,

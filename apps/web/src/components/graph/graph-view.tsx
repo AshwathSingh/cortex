@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 
 import { CreateRelationshipDialog } from "@/components/graph/create-relationship-dialog";
 import { GraphCanvas } from "@/components/graph/graph-canvas";
+import { GraphExportDialog } from "@/components/graph/graph-export-dialog";
 import { GraphComments } from "@/components/graph/graph-comments";
 import { GraphEdgeLegend } from "@/components/graph/graph-edge-legend";
 import { GraphInspector, type InspectorState } from "@/components/graph/graph-inspector";
@@ -134,6 +135,7 @@ export function GraphView({
     useConnectionActivity(workspaceId, reloadToken);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const inspectorPanel = useRef<HTMLDivElement>(null);
+  const graphCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [previewSuggestion, setPreviewSuggestion] = useState<ConnectionSuggestion | null>(null);
   const [showAgentLinks, setShowAgentLinks] = useState(false);
   const suggestionTrigger = useRef<HTMLButtonElement>(null);
@@ -615,6 +617,7 @@ export function GraphView({
                       shownConnectionCount === 1 ? "connection" : "connections"
                     }`}
               </p>
+              {visibleNodes.length > 0 ? <GraphExportDialog canvasRef={graphCanvasRef} /> : null}
             </div>
           </div>
         </div>
@@ -742,6 +745,7 @@ export function GraphView({
                 </div>
               ) : null}
               <GraphCanvas
+                canvasRef={graphCanvasRef}
                 selection={selection}
                 nodes={previewNodes}
                 edges={visibleEdges}
