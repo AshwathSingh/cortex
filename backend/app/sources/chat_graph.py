@@ -200,6 +200,7 @@ def write_chat_graph(
     channels: Iterable[ChatChannel],
     authors: Iterable[ChatAuthor],
     messages: Iterable[ChatMessage],
+    capture_snapshot: bool = False,
 ) -> Any:
     """Write everything in one transaction. Returns statements run.
 
@@ -220,7 +221,8 @@ def write_chat_graph(
     def work(tx):
         for cypher, params in statements:
             tx.run(cypher, **params)
-        return fetch_graph_in_transaction(tx, workspace_id)
+        return fetch_graph_in_transaction(tx, workspace_id) if capture_snapshot else None
 
     with driver.session() as session:
-        return session.execute_write(work)
+        snapshot = session.execute_write(work)
+    return snapshot if capture_snapshot else len(statements)

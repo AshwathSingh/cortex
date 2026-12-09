@@ -380,6 +380,7 @@ class SlackAdapter(SourceAdapter):
             channels=fetched.payloads["channels"],
             authors=fetched.payloads["authors"],
             messages=fetched.payloads["messages"],
+            capture_snapshot=True,
         )
 
     def describe(self, error: SourceError) -> str:

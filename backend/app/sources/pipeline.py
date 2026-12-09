@@ -231,7 +231,10 @@ def run_ingestion(
                 "external_ref": external_ref,
                 "counts": fetched.counts,
             },
-            graph_snapshot={"nodes": graph_snapshot.nodes, "edges": graph_snapshot.edges},
+            graph_snapshot=(
+                {"nodes": graph_snapshot.nodes, "edges": graph_snapshot.edges}
+                if graph_snapshot is not None else None
+            ),
         )
     )
     # Relationship detection is explicitly requested by an editor, never by sync.

@@ -422,8 +422,8 @@ def fetch_graph_in_transaction(tx, workspace_id: str | uuid.UUID) -> GraphPayloa
     node_query = NODES_QUERY.replace("\nLIMIT $limit\n", "\n")
     edge_query = EDGES_QUERY.replace("\nLIMIT $limit\n", "\n")
     params = {"workspace_id": workspace, "node_types": None, "search_term": None}
-    node_records = list(tx.run(node_query, **params))
-    edge_records = list(tx.run(edge_query, **params))
+    node_records = list(tx.run(node_query, **params) or [])
+    edge_records = list(tx.run(edge_query, **params) or [])
     nodes = [_node_payload(r["labels"], r["props"]) for r in node_records]
     present = {node["key"] for node in nodes}
     edges = []

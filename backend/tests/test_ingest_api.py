@@ -176,8 +176,8 @@ def test_valid_repo_ingests(api_db):
     r = c.post(URL, json=body())
     assert r.status_code == 200
     assert r.json() == {"repo": "o/r", "pull_requests": 1, "issues": 1}
-    # Four upserts plus T-12.3's five reconciliation statements.
-    assert len(driver.tx.calls) == 9
+    # Four upserts, five reconciliation statements, and the two snapshot reads.
+    assert len(driver.tx.calls) == 11
 
 
 def test_empty_repo_is_still_recorded(api_db):
@@ -189,7 +189,7 @@ def test_empty_repo_is_still_recorded(api_db):
     assert r.json() == {"repo": "o/r", "pull_requests": 0, "issues": 0}
     # The repository node, then the prunes -- an empty fetch is how "every item
     # was deleted upstream" arrives, and it has to clear the leftovers (T-12.3).
-    assert len(driver.tx.calls) == 4
+    assert len(driver.tx.calls) == 6
 
 
 @pytest.mark.parametrize("url", ["", "not a url", "https://gitlab.com/a/b", "https://github.com/only"])
