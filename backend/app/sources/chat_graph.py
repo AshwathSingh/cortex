@@ -200,7 +200,7 @@ def write_chat_graph(
     channels: Iterable[ChatChannel],
     authors: Iterable[ChatAuthor],
     messages: Iterable[ChatMessage],
-) -> int:
+) -> Any:
     """Write everything in one transaction. Returns statements run.
 
     All-or-nothing, like US-7's ``write_graph``: a partial chat ingestion would
@@ -215,10 +215,12 @@ def write_chat_graph(
         messages=messages,
     )
 
+    from app.graph.queries import fetch_graph_in_transaction
+
     def work(tx):
         for cypher, params in statements:
             tx.run(cypher, **params)
+        return fetch_graph_in_transaction(tx, workspace_id)
 
     with driver.session() as session:
-        session.execute_write(work)
-    return len(statements)
+        return session.execute_write(work)

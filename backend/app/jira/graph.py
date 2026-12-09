@@ -84,16 +84,19 @@ def write_jira_graph(
     *,
     workspace_id: str | uuid.UUID,
     rows: list[dict[str, Any]],
-) -> None:
+) -> Any:
     """All rows in one transaction, so a failed import writes nothing."""
     workspace = normalise_workspace_id(workspace_id)
+
+    from app.graph.queries import fetch_graph_in_transaction
 
     def work(tx):
         if rows:
             tx.run(UPSERT_ISSUES, rows=rows, workspace_id=workspace)
+        return fetch_graph_in_transaction(tx, workspace)
 
     with driver.session() as session:
-        session.execute_write(work)
+        return session.execute_write(work)
 
 
 REMOVAL_PREVIEW = """

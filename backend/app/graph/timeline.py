@@ -81,11 +81,8 @@ def persist_mutation(event: MutationEvent) -> None:
     from app.db.neo4j_driver import get_driver
 
     driver = get_driver()
-    graph = fetch_graph(
-        driver,
-        event.workspace_id,
-        node_limit=None,
-        edge_limit=None,
+    graph = event.graph_snapshot or fetch_graph(
+        driver, event.workspace_id, node_limit=None, edge_limit=None
     )
     with driver.session() as session:
         session.run(
@@ -97,8 +94,8 @@ def persist_mutation(event: MutationEvent) -> None:
             action=event.action,
             edge_id=event.edge_id or "",
             detail_json=json.dumps(event.detail, separators=(",", ":"), default=str),
-            nodes_json=json.dumps(graph.nodes, separators=(",", ":"), default=str),
-            edges_json=json.dumps(graph.edges, separators=(",", ":"), default=str),
+            nodes_json=json.dumps(graph["nodes"] if isinstance(graph, dict) else graph.nodes, separators=(",", ":"), default=str),
+            edges_json=json.dumps(graph["edges"] if isinstance(graph, dict) else graph.edges, separators=(",", ":"), default=str),
         ).consume()
 
 

@@ -292,8 +292,8 @@ class DiscordAdapter(SourceAdapter):
         fetched: FetchedSource,
         *,
         workspace_id: str | uuid.UUID,
-    ) -> None:
-        write_chat_graph(
+    ):
+        return write_chat_graph(
             driver,
             workspace_id=workspace_id,
             kind=self.kind,

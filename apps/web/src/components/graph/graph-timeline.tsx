@@ -80,7 +80,6 @@ export function GraphTimeline({
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    setSelectedIndex(index);
     setStatus("loading");
     try {
       const snapshot = await apiRequest<GraphTimelineState>(
@@ -88,6 +87,7 @@ export function GraphTimeline({
         { signal: controller.signal },
       );
       if (controller.signal.aborted) return;
+      setSelectedIndex(index);
       setSelectedState(snapshot);
       onGraphChange(snapshot.graph);
       setStatus("ready");

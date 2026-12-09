@@ -412,6 +412,35 @@ def fetch_graph(
     )
 
 
+def fetch_graph_in_transaction(tx, workspace_id: str | uuid.UUID) -> GraphPayload:
+    """Read the complete canvas using the caller's open Neo4j transaction.
+
+    Mutation writers use this before committing so their timeline snapshot is
+    isolated from graph writes that commit afterward.
+    """
+    workspace = normalise_workspace_id(workspace_id)
+    node_query = NODES_QUERY.replace("\nLIMIT $limit\n", "\n")
+    edge_query = EDGES_QUERY.replace("\nLIMIT $limit\n", "\n")
+    params = {"workspace_id": workspace, "node_types": None, "search_term": None}
+    node_records = list(tx.run(node_query, **params))
+    edge_records = list(tx.run(edge_query, **params))
+    nodes = [_node_payload(r["labels"], r["props"]) for r in node_records]
+    present = {node["key"] for node in nodes}
+    edges = []
+    for record in edge_records:
+        source = node_key(record["source_labels"], record["source_id"])
+        target = node_key(record["target_labels"], record["target_id"])
+        if source in present and target in present:
+            edges.append({
+                "source": source, "target": target, "type": record["type"],
+                "origin": record.get("origin"),
+                "relationship_type": record.get("relationship_type"),
+                "confidence": record.get("confidence"),
+                "created_at": record.get("created_at"),
+            })
+    return GraphPayload(workspace_id=workspace, nodes=nodes, edges=edges)
+
+
 def fetch_source_summaries(
     driver: Driver, workspace_id: str | uuid.UUID
 ) -> list[SourceSummaryPayload]:

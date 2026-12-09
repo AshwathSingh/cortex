@@ -56,8 +56,8 @@ class GitHubAdapter(SourceAdapter):
         fetched: FetchedSource,
         *,
         workspace_id: str | uuid.UUID,
-    ) -> None:
-        write_graph(
+    ):
+        return write_graph(
             driver,
             fetched.external_ref,
             fetched.payloads["pull_requests"],

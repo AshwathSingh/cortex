@@ -176,7 +176,7 @@ async def upload_document(
 
     _check_upload_fence(session, workspace_id, filename, revision)
     try:
-        write_document(driver, document, workspace_id=workspace_id)
+        graph_snapshot = write_document(driver, document, workspace_id=workspace_id)
     except (Neo4jError, DriverError):
         raise _rejected(
             session,
@@ -215,6 +215,7 @@ async def upload_document(
                 "external_ref": filename,
                 "counts": {"sections": len(sections)},
             },
+            graph_snapshot={"nodes": graph_snapshot.nodes, "edges": graph_snapshot.edges},
         )
     )
 

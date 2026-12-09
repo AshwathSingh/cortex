@@ -34,6 +34,7 @@ class MutationEvent:
     detail: dict[str, Any] = field(default_factory=dict)
     event_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     occurred_at: str = field(default_factory=lambda: now_iso())
+    graph_snapshot: dict[str, Any] | None = None
 
 
 _listeners: list[Callable[[MutationEvent], None]] = []
