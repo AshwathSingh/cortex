@@ -124,6 +124,16 @@ class Settings(BaseSettings):
     contradiction_max_candidates: int = Field(default=5, ge=1, le=100)
     contradiction_max_pairs_per_run: int = Field(default=100, ge=1, le=10_000)
 
+    # US-33: immediate workspace email for newly detected high-severity
+    # contradictions. SMTP_HOST left blank disables delivery.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, gt=0, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str | None = None
+    smtp_starttls: bool = True
+    cortex_base_url: str = "http://localhost:3000"
+
     @model_validator(mode="after")
     def validate_connection_limits(self):
         if self.connection_agent_max_pairs_per_run < self.connection_agent_max_candidates:
@@ -151,6 +161,7 @@ class Settings(BaseSettings):
         "discord_client_secret",
         "discord_bot_token",
         "jev_api_key",
+        "smtp_password",
         mode="before",
     )
     @classmethod

@@ -205,6 +205,7 @@ class ContradictionCheck:
         pending, summary.unchanged = pending_pairs(
             pool, known, max_candidates=self.limits.max_candidates
         )
+        high_contradiction_found = False
         for pair in pending:
             if summary.checked + summary.failed >= cap:
                 summary.limited = True
@@ -242,6 +243,39 @@ class ContradictionCheck:
                     return summary
                 _store(session, ws, pair, judgement, result.model)
                 session.commit()
+            high_contradiction_found |= (
+                judgement.contradicts
+                and rules.severity_for(judgement.confidence) == "HIGH"
+            )
             summary.checked += 1
             summary.contradictions += judgement.contradicts
+        if high_contradiction_found:
+            self._notify_high_flags(ws)
         return summary
+
+    def _notify_high_flags(self, workspace_id: uuid.UUID) -> None:
+        """Materialize the queue after a high Jev result and dispatch immediately."""
+        from app.config import settings
+        from app.db.neo4j_driver import get_driver
+        from app.services.flag_notifications import notify_high_flags
+        from app.services.flag_reviews import current_flags
+
+        if not settings.smtp_host or not settings.smtp_from_email:
+            return
+        try:
+            with self.session_factory() as session:
+                result = current_flags(
+                    session,
+                    get_driver(),
+                    workspace_id,
+                    threshold=settings.contradiction_confidence_threshold,
+                    subject_floor=settings.contradiction_subject_floor,
+                )
+                notify_high_flags(session, workspace_id, result.flags)
+        except Exception:
+            # A notification or graph read failure must not turn a completed Jev
+            # analysis into a failed check; the queue read can retry delivery.
+            logger.exception(
+                "could not dispatch high-priority flag email workspace=%s",
+                workspace_id,
+            )

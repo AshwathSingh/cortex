@@ -40,6 +40,7 @@ from app.pruning.contradiction_check import known_hashes, plan as check_plan
 from app.pruning.detect import FlagRule, Severity
 from app.pruning.graph import DEFAULT_ITEM_LIMIT
 from app.services.flag_reviews import current_flags, record_review, summarise, undo_review
+from app.services.flag_notifications import notify_high_flags
 
 router = APIRouter(prefix="/api/workspaces", tags=["flags"])
 
@@ -146,10 +147,12 @@ def read_workspace_flags(
     user: CurrentUser,
     session: DbSession,
     item_limit: int = Query(DEFAULT_ITEM_LIMIT, ge=1, le=10_000),
+    resend_notifications: bool = Query(False),
     driver: Driver = Depends(get_neo4j),
 ) -> dict[str, Any]:
     load_workspace_for_user(session, user, workspace_id)
     result = _current(session, driver, workspace_id, item_limit)
+    notify_high_flags(session, workspace_id, result.flags, force=resend_notifications)
     return {
         "workspace_id": workspace_id,
         "generated_at": datetime.now(timezone.utc),
