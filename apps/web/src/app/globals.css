@@ -66,6 +66,9 @@
      because it has to read against every node colour above it, and a filled
      badge versus a hollow one carries "unseen" without relying on colour. */
   --cortex-graph-comment: #c9a2ff;
+  /* T-31.1: the warning on a node with a flag awaiting review. A triangle, not
+     a dot, so it is told apart from the comment badge by shape as well. */
+  --cortex-graph-flag: #f0b45a;
   --cortex-graph-badge-halo: #070a0f;
 }
 

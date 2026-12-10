@@ -7,6 +7,7 @@ from app.api import dashboard
 from app.api.dashboard import get_neo4j
 from app.main import app
 from app.models import DataSource, Role, SourceCredential, SyncStatus
+from app.services.flag_reviews import CurrentFlags, ReviewedFlag
 from tests.authz import sign_in_with_role
 from tests.payloads import TEST_WORKSPACE_ID
 
@@ -36,12 +37,16 @@ def stub_graph_reads(monkeypatch, *, nodes=4, edges=3, flags=2, truncated=False)
             "total_edges": edges,
         },
     )
+    # The dashboard counts from the review queue's own source (US-29), so the
+    # stub is the queue: ``flags`` awaiting review, out of the same workspace.
     monkeypatch.setattr(
         dashboard,
-        "fetch_items",
-        lambda _driver, _workspace_id: ([], truncated),
+        "current_flags",
+        lambda _session, _driver, _workspace_id, **_limits: CurrentFlags(
+            flags=[ReviewedFlag(flag=object(), source="rule", review=None)] * flags,
+            truncated=truncated,
+        ),
     )
-    monkeypatch.setattr(dashboard, "detect_flags", lambda _items: [object()] * flags)
     monkeypatch.setattr(dashboard, "count_connected_sources", lambda _session, _workspace_id: 5)
 
 

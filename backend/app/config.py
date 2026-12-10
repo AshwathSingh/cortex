@@ -112,12 +112,36 @@ class Settings(BaseSettings):
     connection_agent_max_candidates: int = Field(default=10, ge=1, le=100)
     connection_agent_max_pairs_per_run: int = Field(default=100, ge=1, le=10_000)
 
+    # Contradiction check (US-30), on the same Jev client as the Connection
+    # Agent. A pair is raised as contradicting only when Jev thinks the two are
+    # about the same subject (the floor) *and* that they cannot both hold (the
+    # threshold); both are inclusive. Raising the threshold trades missed
+    # contradictions for fewer false alarms, and a review queue full of false
+    # alarms stops being read.
+    contradiction_confidence_threshold: float = Field(default=0.7, ge=0, le=1)
+    contradiction_subject_floor: float = Field(default=0.6, ge=0, le=1)
+    # Candidate pairs per artifact, and pairs per explicit run: the cost knobs.
+    contradiction_max_candidates: int = Field(default=5, ge=1, le=100)
+    contradiction_max_pairs_per_run: int = Field(default=100, ge=1, le=10_000)
+
+    # US-33: immediate workspace email for newly detected high-severity
+    # contradictions. SMTP_HOST left blank disables delivery.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, gt=0, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    smtp_from_email: str | None = None
+    smtp_starttls: bool = True
+    cortex_base_url: str = "http://localhost:3000"
+
     @model_validator(mode="after")
     def validate_connection_limits(self):
         if self.connection_agent_max_pairs_per_run < self.connection_agent_max_candidates:
             raise ValueError("Connection run limit must cover at least one artifact's candidate limit")
         if self.connection_agent_review_floor > self.connection_agent_confidence_threshold:
             raise ValueError("Connection review floor must not exceed the auto-add threshold")
+        if self.contradiction_max_pairs_per_run < self.contradiction_max_candidates:
+            raise ValueError("Contradiction run limit must cover at least one artifact's candidate limit")
         return self
 
     # Postgres holds users, workspaces and membership (US-41). The graph DB holds
@@ -137,6 +161,7 @@ class Settings(BaseSettings):
         "discord_client_secret",
         "discord_bot_token",
         "jev_api_key",
+        "smtp_password",
         mode="before",
     )
     @classmethod

@@ -23,12 +23,16 @@ type State =
 
 export function useWorkspaceFlags(workspaceId: string) {
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [version, setVersion] = useState(0);
+  const [request, setRequest] = useState({ version: 0, sendEmails: false });
   const [isChecking, setIsChecking] = useState(true);
 
   const refresh = useCallback(() => {
     setIsChecking(true);
-    setVersion((current) => current + 1);
+    setRequest((current) => ({ version: current.version + 1, sendEmails: false }));
+  }, []);
+  const checkAgain = useCallback(() => {
+    setIsChecking(true);
+    setRequest((current) => ({ version: current.version + 1, sendEmails: true }));
   }, []);
   useEffect(() => subscribeSourceRemovals(workspaceId, refresh), [workspaceId, refresh]);
 
@@ -38,7 +42,7 @@ export function useWorkspaceFlags(workspaceId: string) {
     async function load() {
       try {
         const data = await apiRequest<WorkspaceFlags>(
-          `/api/workspaces/${workspaceId}/flags`,
+          `/api/workspaces/${workspaceId}/flags${request.sendEmails ? "?resend_notifications=true" : ""}`,
           { signal: controller.signal },
         );
         if (!controller.signal.aborted) setState({ kind: "ready", data });
@@ -59,7 +63,7 @@ export function useWorkspaceFlags(workspaceId: string) {
 
     void load();
     return () => controller.abort();
-  }, [version, workspaceId]);
+  }, [request, workspaceId]);
 
-  return { state, refresh, isChecking };
+  return { state, refresh, checkAgain, isChecking };
 }

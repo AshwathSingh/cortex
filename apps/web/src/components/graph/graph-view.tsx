@@ -29,6 +29,8 @@ import type {
 import { routes } from "@/lib/routes";
 import { activityKey, targetFor } from "@/lib/graph-comment-target";
 import { useCommentActivity } from "@/lib/use-comment-activity";
+import { flagMarkers } from "@/lib/flag-markers";
+import { useWorkspaceFlags } from "@/lib/use-workspace-flags";
 import { useConnectionActivity } from "@/lib/use-connection-activity";
 
 const NODE_TYPES: {
@@ -130,6 +132,15 @@ export function GraphView({
   const [inspectorState, setInspectorState] = useState<InspectorState>({ kind: "loading" });
   // T-27.4: which nodes and edges carry comments, for the canvas badges.
   const { activity, refresh: refreshActivity } = useCommentActivity(workspaceId);
+  // T-31.1: flags awaiting review, marked on their nodes. Read on load, so a
+  // flag resolved in the review queue is gone the next time the graph opens.
+  const { state: flagState } = useWorkspaceFlags(workspaceId);
+  // A failed or malformed flags read leaves the graph unmarked, never broken:
+  // the warnings are secondary to the graph itself.
+  const markers = useMemo(
+    () => flagMarkers(flagState.kind === "ready" && Array.isArray(flagState.data?.flags) ? flagState.data.flags : []),
+    [flagState],
+  );
   // US-23: agent progress drives live edges (`tick`) and the review badge.
   const { summary: connectionSummary, tick: connectionTick, refresh: refreshConnections } =
     useConnectionActivity(workspaceId, reloadToken);
@@ -605,6 +616,17 @@ export function GraphView({
                   Unseen comments
                 </p>
               ) : null}
+              {/* T-31.3: only while something on screen is actually flagged. */}
+              {visibleNodes.some((node) => markers.has(node.key)) ? (
+                <p className="flex items-center gap-2 whitespace-nowrap text-xs text-muted">
+                  <span
+                    aria-hidden="true"
+                    className="block size-2.5 [clip-path:polygon(50%_0%,100%_100%,0%_100%)]"
+                    style={{ backgroundColor: "var(--cortex-graph-flag)" }}
+                  />
+                  Flagged for review
+                </p>
+              ) : null}
               <p
                 id="graph-search-status"
                 role="status"
@@ -753,6 +775,7 @@ export function GraphView({
                 connectionPreview={connectionPreview}
                 highlightedNodeKeys={linkSource ? [linkSource] : highlightedNodeKeys}
                 commentActivity={activity}
+                flagMarkers={markers}
                 onSelectionChange={(nextSelection) => {
                   if (reviewOpen) return;
                   if (linkMode) {
@@ -814,6 +837,8 @@ export function GraphView({
                 inspectorPanel.current?.scrollTo?.({ top: 0 });
                 inspectorPanel.current?.focus();
               }}
+              workspaceId={workspaceId}
+              flags={selection.kind === "node" ? markers.get(selection.key)?.flags ?? [] : []}
               connectionsTruncated={Boolean(displayGraph?.truncated || searchTerm || selectedTypes.length !== ALL_NODE_TYPES.length)}
               connections={selection.kind === "node" ? visibleEdges
                 .filter((edge) => (edge.source === selection.key || edge.target === selection.key))

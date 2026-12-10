@@ -22,6 +22,7 @@ from app.api import (
     workspaces,
 )
 from app.agent import events as agent_events
+from app.pruning import contradiction_jobs
 from app.jira import scheduler as jira_scheduler
 from app.config import settings
 from app.db.neo4j_driver import close_driver
@@ -40,6 +41,11 @@ async def lifespan(app: FastAPI):
     # US-23: the agent only runs when a Jev key is configured.
     agent_events.configure(
         agent_events.default_factory if settings.connection_agent_enabled else None
+    )
+    # US-30: the contradiction check shares the agent's Jev key, so it is on
+    # exactly when the Connection Agent is.
+    contradiction_jobs.configure(
+        contradiction_jobs.default_factory if settings.connection_agent_enabled else None
     )
     jira_scheduler.start_scheduler()
     try:

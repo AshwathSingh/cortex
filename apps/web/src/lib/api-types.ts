@@ -348,13 +348,32 @@ export type FlagTarget = {
   type: string;
   title: string;
   url: string | null;
+  /** False when the item has left the graph since the finding was made (T-30.4). */
+  present?: boolean;
 };
 
 /** One fact that produced a flag, so the reader can judge it (US-28 AC4). */
 export type FlagEvidence = {
   label: string;
   detail: string;
+  /** The line the fact was measured against, when there is one (T-30.4). */
+  threshold?: string | null;
 };
+
+/** Mirrors `app.models.flag_review.ReviewDecision`. */
+export type FlagReviewDecision = "resolved" | "dismissed";
+
+/** A standing review of a flag (US-32). Null on the flag while it awaits review. */
+export type FlagReview = {
+  decision: FlagReviewDecision;
+  reason: string | null;
+  /** Null when the reviewer has since left the workspace. */
+  reviewed_by_name: string | null;
+  reviewed_at: string;
+};
+
+/** Where a flag came from: the deterministic rules, Jev, or both on one pair. */
+export type FlagSource = "rule" | "jev" | "rule+jev";
 
 /**
  * US-28: one finding from the Pruning Agent.
@@ -370,6 +389,35 @@ export type WorkspaceFlag = {
   summary: string;
   targets: FlagTarget[];
   evidence: FlagEvidence[];
+  source?: FlagSource;
+  review?: FlagReview | null;
+};
+
+/** US-30: whether the Jev contradiction check can run, and its last run. */
+export type ContradictionCheckStatus = {
+  enabled: boolean;
+  status: "idle" | "queued" | "running" | "complete" | "limited" | "failed";
+  run_id: string | null;
+  last_run: {
+    checked: number;
+    contradictions: number;
+    unchanged: number;
+    failed: number;
+    limited: boolean;
+  } | null;
+};
+
+/** What a contradiction check would cost, shown before an editor starts one. */
+export type ContradictionCheckPlan = {
+  revision: string;
+  artifacts: number;
+  candidate_pairs: number;
+  already_checked: number;
+  comparisons: number;
+  max_requests: number;
+  threshold: number;
+  subject_floor: number;
+  run_limit: number;
 };
 
 export type WorkspaceFlags = {
