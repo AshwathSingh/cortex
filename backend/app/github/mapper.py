@@ -237,7 +237,8 @@ def write_graph(
     *,
     workspace_id: str | uuid.UUID,
     run_id: str | None = None,
-) -> int:
+    capture_snapshot: bool = False,
+) -> Any:
     """Validate, then write everything in one transaction. Returns statements run.
 
     One transaction covers the upserts *and* the T-12.3 reconciliation, so a run
@@ -249,10 +250,13 @@ def write_graph(
         repo, pull_requests, issues, workspace_id=workspace_id, run_id=run_id
     )
 
+    from app.graph.queries import fetch_graph_in_transaction
+
     def work(tx):
         for cypher, params in statements:
             tx.run(cypher, **params)
+        return fetch_graph_in_transaction(tx, workspace_id) if capture_snapshot else None
 
     with driver.session() as session:
-        session.execute_write(work)
-    return len(statements)
+        snapshot = session.execute_write(work)
+    return snapshot if capture_snapshot else len(statements)

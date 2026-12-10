@@ -172,8 +172,9 @@ def build_statements(
 
 
 def write_document(
-    driver: Driver, document: UploadedDocument, *, workspace_id: str | uuid.UUID
-) -> int:
+    driver: Driver, document: UploadedDocument, *, workspace_id: str | uuid.UUID,
+    capture_snapshot: bool = False,
+) -> Any:
     """Write the document in one transaction. Returns statements run.
 
     All-or-nothing: a half-written document would leave sections pointing at a
@@ -182,13 +183,16 @@ def write_document(
     """
     statements = build_statements(document, workspace_id=workspace_id)
 
+    from app.graph.queries import fetch_graph_in_transaction
+
     def work(tx):
         for cypher, params in statements:
             tx.run(cypher, **params)
+        return fetch_graph_in_transaction(tx, workspace_id) if capture_snapshot else None
 
     with driver.session() as session:
-        session.execute_write(work)
-    return len(statements)
+        snapshot = session.execute_write(work)
+    return snapshot if capture_snapshot else len(statements)
 
 
 def prepare(

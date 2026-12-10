@@ -187,7 +187,7 @@ def run_ingestion(
 
     check_ingestion_fence(session, workspace_id, adapter.kind, external_ref, revision)
     try:
-        adapter.write(driver, fetched, workspace_id=workspace_id)
+        graph_snapshot = adapter.write(driver, fetched, workspace_id=workspace_id)
     except ValidationError as error:
         detail = f"{adapter.kind} returned an unexpected payload shape"
         _fail(
@@ -231,6 +231,10 @@ def run_ingestion(
                 "external_ref": external_ref,
                 "counts": fetched.counts,
             },
+            graph_snapshot=(
+                {"nodes": graph_snapshot.nodes, "edges": graph_snapshot.edges}
+                if graph_snapshot is not None else None
+            ),
         )
     )
     # Relationship detection is explicitly requested by an editor, never by sync.

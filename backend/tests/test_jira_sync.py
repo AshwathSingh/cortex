@@ -123,7 +123,7 @@ def test_an_update_to_an_existing_issue_reuses_its_node_id(editor):
     connect(client, ["KAN"])
     for _ in range(2):
         client.post("/api/ingest/jira", json={"workspace_id": WS})
-    first, second = (c[1]["rows"][0] for c in driver.tx.calls)
+    first, second = (c[1]["rows"][0] for c in driver.tx.calls if "rows" in c[1])
     assert first["id"] == second["id"] == "jira/acme.atlassian.net/10001"
     assert (first["props"]["status"], second["props"]["status"]) == ("To Do", "Done")
 
@@ -161,7 +161,8 @@ def test_the_schedule_syncs_incrementally_and_advances_the_cursor(sched):
     seen = []
     assert scheduler.sync_connection(uuid.UUID(WS), build_client=builder(seen)) is True
     assert 'updated >= "' in jqls(seen)[0]
-    assert len(driver.tx.calls) == 1
+    # The issue upsert plus the two in-transaction timeline snapshot reads.
+    assert len(driver.tx.calls) == 3
     with sessions() as s:
         conn = s.scalar(select(JiraConnection))
         assert conn.last_sync_cursor.replace(tzinfo=timezone.utc) > old

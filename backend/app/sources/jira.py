@@ -73,7 +73,7 @@ class JiraAdapter(SourceAdapter):
         fetched: FetchedSource,
         *,
         workspace_id: str | uuid.UUID,
-    ) -> None:
+    ):
         rows = [
             issue_row(
                 issue,
@@ -83,7 +83,9 @@ class JiraAdapter(SourceAdapter):
             )
             for issue in fetched.payloads["issues"]
         ]
-        write_jira_graph(driver, workspace_id=workspace_id, rows=rows)
+        return write_jira_graph(
+            driver, workspace_id=workspace_id, rows=rows, capture_snapshot=True
+        )
 
     def describe(self, error: SourceError) -> str:
         if isinstance(error, SourceRateLimited):

@@ -95,6 +95,13 @@ const NODE_TYPES: {
 const ALL_NODE_TYPES = NODE_TYPES.map(({ type }) => type);
 const NO_HIGHLIGHTS: string[] = [];
 
+function historicalNodeMatchesSearch(node: GraphNode, searchTerm: string): boolean {
+  const query = searchTerm.toLocaleLowerCase().trim().replace(/\s+/g, " ");
+  const searchableText = `${node.title} ${node.key} ${node.repo ?? ""} ${node.number ?? ""}`
+    .toLocaleLowerCase();
+  return searchableText.includes(query);
+}
+
 type State =
   | { kind: "loading" }
   | { kind: "ready"; graph: WorkspaceGraph; requestKey: string; requestError?: string; requestErrorKey?: string }
@@ -272,11 +279,14 @@ export function GraphView({
     && displayGraph.nodes.length === 0
     && !searchTerm
     && selectedTypes.length === ALL_NODE_TYPES.length;
-  const isSearchEmpty = displayGraph !== null && displayGraph.nodes.length === 0 && Boolean(searchTerm);
   const visibleNodes = useMemo(
-    () => displayGraph ? displayGraph.nodes.filter((node) => selectedTypes.includes(node.type)) : [],
-    [displayGraph, selectedTypes],
+    () => displayGraph
+      ? displayGraph.nodes.filter((node) => selectedTypes.includes(node.type)
+        && (!viewingHistory || !searchTerm || historicalNodeMatchesSearch(node, searchTerm)))
+      : [],
+    [displayGraph, selectedTypes, searchTerm, viewingHistory],
   );
+  const isSearchEmpty = displayGraph !== null && Boolean(searchTerm) && visibleNodes.length === 0;
   const visibleKeys = useMemo(() => new Set(visibleNodes.map((node) => node.key)), [visibleNodes]);
   const visibleEdges = useMemo(
     () => displayGraph
@@ -302,8 +312,11 @@ export function GraphView({
   const connectionPreview = useMemo(() => activePreview ? ({ source: activePreview.source.key, target: activePreview.target.key, relationshipType: activePreview.relationship_type }) : null, [activePreview]);
   const highlightedNodeKeys = useMemo(
     () => selection?.kind === "node" && selection.key === focusNodeKey ? [selection.key]
-      : graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key) : NO_HIGHLIGHTS,
-    [graphMatchesRequest, searchTerm, visibleNodes, selection, focusNodeKey],
+      : viewingHistory && searchTerm
+        ? visibleNodes.map((node) => node.key)
+        : graphMatchesRequest && searchTerm ? visibleNodes.map((node) => node.key)
+        : NO_HIGHLIGHTS,
+    [graphMatchesRequest, searchTerm, visibleNodes, selection, focusNodeKey, viewingHistory],
   );
 
   function selectTypes(nextTypes: GraphNodeType[]) {

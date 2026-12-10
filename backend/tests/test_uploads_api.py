@@ -68,9 +68,9 @@ def test_a_text_file_is_indexed_with_no_configuration(api_db):
         "sections": 2,
         "replaced": False,
     }
-    # The document, its sections and the prune, in one transaction.
+    # The document, its sections and the prune, followed by the snapshot reads.
     assert driver.sessions == 1
-    assert len(driver.tx.calls) == 3
+    assert len(driver.tx.calls) == 5
 
 
 def test_a_pdf_is_indexed(api_db):
