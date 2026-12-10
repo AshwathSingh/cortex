@@ -136,3 +136,29 @@ class ContradictionFinding(Base):
     checked_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+
+
+class FlagEmailNotification(Base):
+    """A sent high-priority flag email for one fingerprint."""
+
+    __tablename__ = "flag_email_notifications"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "flag_id", "fingerprint", name="uq_flag_email_fingerprint"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    flag_id: Mapped[str] = mapped_column(String(16), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    sent_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

@@ -357,3 +357,13 @@ Use the normal deployment entry point for deployed environments.
 The connection summary's `enabled` flag confirms key configuration, not remote
 credential validity. Startup does not initiate a connection sweep; ingestion and
 the retry endpoint can invoke paid Jev inference.
+
+### High-priority flag email (US-33)
+
+Configure SMTP in the repository-root `.env` to email active members when a new
+unreviewed HIGH-priority flag is raised. Delivery uses STARTTLS by
+default; set `SMTP_STARTTLS=false` only for a trusted local SMTP relay. `SMTP_HOST`
+and `SMTP_FROM_EMAIL` are required to enable delivery. `SMTP_USERNAME` and
+`SMTP_PASSWORD` are optional for relays that do not require authentication.
+`CORTEX_BASE_URL` sets the origin used by the direct review link. Email delivery
+errors are logged and do not discard a saved contradiction.

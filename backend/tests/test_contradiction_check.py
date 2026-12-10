@@ -100,6 +100,36 @@ def test_a_contradiction_is_stored_with_every_answer(sessions):
     assert {row.a_title, row.b_title} == {POSTGRES.title, REDIS.title}
 
 
+def test_a_new_high_contradiction_triggers_an_immediate_notification(sessions, monkeypatch):
+    runner, _ = check(
+        sessions,
+        [POSTGRES, REDIS],
+        FakeJev(
+            lambda _state, _questions: {
+                "same_subject": 0.99,
+                "different_choice": 0.95,
+                "cannot_both_hold": 0.96,
+            }
+        ),
+    )
+    notified = []
+    monkeypatch.setattr(runner, "_notify_high_flags", notified.append)
+
+    runner.run(WS)
+
+    assert notified == [uuid.UUID(WS)]
+
+
+def test_a_medium_contradiction_does_not_trigger_an_email(sessions, monkeypatch):
+    runner, _ = check(sessions, [POSTGRES, REDIS])
+    notified = []
+    monkeypatch.setattr(runner, "_notify_high_flags", notified.append)
+
+    runner.run(WS)
+
+    assert notified == []
+
+
 def test_a_pair_that_does_not_contradict_is_stored_as_a_negative(sessions):
     # AC3, at the storage level: judged once, recorded as "no", never raised.
     runner, _ = check(

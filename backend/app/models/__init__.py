@@ -1,6 +1,11 @@
 from app.models.source_removal import SourceRemoval, SourceRemovalTarget
 from app.models.data_source import GITHUB_KIND, DataSource, SyncStatus
-from app.models.flag_review import ContradictionFinding, FlagReview, ReviewDecision
+from app.models.flag_review import (
+    ContradictionFinding,
+    FlagEmailNotification,
+    FlagReview,
+    ReviewDecision,
+)
 from app.models.github_credential import GitHubCredential
 from app.models.graph_comment import (
     MAX_COMMENT_LENGTH,
@@ -32,6 +37,7 @@ __all__ = [
     "ContradictionFinding",
     "DataSource",
     "FlagReview",
+    "FlagEmailNotification",
     "GitHubCredential",
     "GraphComment",
     "GraphCommentView",

@@ -15,6 +15,7 @@ from app.graph.queries import fetch_graph_counts
 from app.models import DataSource, JiraConnection, SourceCredential
 from app.config import settings
 from app.services.flag_reviews import current_flags
+from app.services.flag_notifications import notify_high_flags
 
 router = APIRouter(prefix="/api/workspaces", tags=["dashboard"])
 
@@ -90,6 +91,7 @@ def read_workspace_dashboard(
             threshold=settings.contradiction_confidence_threshold,
             subject_floor=settings.contradiction_subject_floor,
         )
+        notify_high_flags(session, workspace_id, flags.flags)
     except (Neo4jError, DriverError):
         raise HTTPException(status_code=503, detail="Graph database unavailable")
 

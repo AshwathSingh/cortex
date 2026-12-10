@@ -108,7 +108,7 @@ function ReviewQueueContent({ workspaceId }: { workspaceId: string }) {
   const router = useRouter();
   const workspaceContext = useOptionalWorkspace();
   const canReview = canManageSources(workspaceContext?.workspace?.permissions);
-  const { state, refresh, isChecking } = useWorkspaceFlags(workspaceId);
+  const { state, refresh, checkAgain, isChecking } = useWorkspaceFlags(workspaceId);
   // null until the reader picks a view; until then a deep-linked flag decides.
   const [chosenView, setView] = useState<View | null>(null);
   // US-31: the graph links here as `?flag=<id>`. Read once, from the URL itself.
@@ -218,7 +218,7 @@ function ReviewQueueContent({ workspaceId }: { workspaceId: string }) {
         title="Review queue"
         description="Every flagged issue that needs a person to decide whether it can still be trusted."
         action={
-          <Button type="button" size="small" variant="ghost" onClick={refresh} disabled={isChecking}>
+          <Button type="button" size="small" variant="ghost" onClick={checkAgain} disabled={isChecking}>
             {isChecking ? "Checking…" : "Check again"}
           </Button>
         }
